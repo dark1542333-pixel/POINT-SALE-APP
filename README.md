@@ -11,7 +11,8 @@ Reemplaza al libro de Google Sheets v11 conservando sus reglas.
 
 ## Estado
 Fase 1 en curso: modelo de datos y permisos (`db/schema.sql`), venta atómica y anulación, probados con `db/test_schema.sql`.
-Pendiente: costo promedio y asientos (lógica a portar de `Code.gs`), migración desde el libro, pantallas.
+Costo promedio móvil y costo fijo de salida: `db/costos.sql`, probados con `db/test_costos.sql` (debe terminar con `ALL OK costos v1`).
+Pendiente: asientos contables, migración desde el libro (verificando contra el v11), pantallas.
 
 ## Probar el modelo localmente
 ```
