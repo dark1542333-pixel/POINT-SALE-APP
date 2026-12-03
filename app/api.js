@@ -1,0 +1,109 @@
+// Acceso a datos. Dos implementaciones con la misma forma: Supabase (real) y demostración (en memoria).
+const hoyBO = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date());   // AAAA-MM-DD
+const horaBO = () => new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date());
+
+export async function crearApi(cfg) { return cfg.demo ? crearDemo() : crearSupabase(cfg); }
+
+/* ------------------------- Supabase (real) ------------------------- */
+async function crearSupabase(cfg) {
+  if (!cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) throw new Error('Falta configurar app/config.js (SUPABASE_URL y SUPABASE_ANON_KEY).');
+  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/+esm');
+  const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+  const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+  return {
+    demo: false, hoy: hoyBO,
+    async sesion() { const { data } = await sb.auth.getSession(); return !!data.session; },
+    async login(email, clave) { ok(await sb.auth.signInWithPassword({ email, password: clave })); },
+    async logout() { await sb.auth.signOut(); },
+    async perfil() {
+      const { data: u } = await sb.auth.getUser();
+      return ok(await sb.from('perfil').select('nombre, rol').eq('id', u.user.id).single());
+    },
+    async catalogo() {                                   // la base entrega 1000 filas por consulta: se pide por páginas
+      let todo = [], desde = 0;
+      for (;;) {
+        const pag = ok(await sb.from('v_catalogo').select('*').order('codigo').range(desde, desde + 999));
+        todo = todo.concat(pag); if (pag.length < 1000) return todo; desde += 1000;
+      }
+    },
+    async descuentoMax() { const r = ok(await sb.from('parametro').select('valor').eq('clave', 'descuento_max').single()); return Number(r.valor); },
+    async vendedoras() { return ok(await sb.from('vendedora').select('id, nombre').eq('activa', true).order('nombre')); },
+    async medios() { return ok(await sb.from('medio_pago').select('nombre').eq('activo', true).order('orden')).map(m => m.nombre); },
+    async clientes(q) {
+      const t = String(q).replace(/[%,()*]/g, ' ').trim(); if (t.length < 3) return [];
+      return ok(await sb.from('cliente').select('nit_ci, razon_social, contacto').or(`nit_ci.ilike.%${t}%,razon_social.ilike.%${t}%`).limit(6));
+    },
+    async registrarVenta({ vendedoraId, medio, factura, lineas }) {
+      return ok(await sb.rpc('registrar_venta', { p_vendedora_id: vendedoraId, p_medio: medio, p_factura: factura, p_lineas: lineas }));
+    },
+    async ventasHoy() {
+      return ok(await sb.from('movimiento')
+        .select('numero, hora, tipo, precio_unit, estado, grupo_venta, medio_pago, factura, producto:producto_id(codigo, letra, color, talla, marca:marca_id(nombre)), vendedora:vendedora_id(nombre)')
+        .eq('fecha', hoyBO()).in('tipo', ['VENTA', 'DEVOL_VENTA']).order('id', { ascending: false }));
+    },
+    async anular(numero, motivo) { ok(await sb.rpc('anular_movimiento', { p_numero: numero, p_motivo: motivo })); }
+  };
+}
+
+/* ------------------------- Demostración (sin base de datos) ------------------------- */
+function crearDemo() {
+  const marcas = ['Beira Río', 'Vizzano', 'Piccadilly', 'Modare'];
+  const base = [
+    [0, '4182.200', '', 'Napa Turim Verniz Premium', 'Negro', 348, [34, 35, 36, 37, 38], [1, 3, 2, 3, 2]],
+    [0, '4241.200', 'B', 'Sandalia taco bajo', 'Beige', 280, [33, 34, 37], [1, 2, 1]],
+    [1, '6472.201', '', 'Bailarina pelica', 'Blanco', 370, [34, 35, 36], [2, 0, 1]],
+    [1, '1290.500', '', 'Zapatilla casual', 'Negro', 320, [35, 36, 37], [3, 2, 0]],
+    [2, '5079.PL', '', 'Chinela plataforma', 'Rosado', 190, [34, 35, 36, 37], [1, 1, 2, 1]],
+    [3, '23.70102', '', 'Zapato escolar', 'Negro', 260, [34, 35, 36], [4, 3, 2]]
+  ];
+  let id = 0; const cat = [];
+  base.forEach(([m, cod, let_, des, col, pr, tallas, st]) => tallas.forEach((t, i) => cat.push({ id: ++id, marca: marcas[m], codigo: cod, letra: let_, descripcion: des, color: col, talla: t, precio: pr, stock: st[i] })));
+  const vend = [{ id: 1, nombre: 'Ana' }, { id: 2, nombre: 'Rosa' }, { id: 3, nombre: 'Sonia' }];
+  const clientes = [{ nit_ci: '1234567', razon_social: 'Pérez Sociedad', contacto: '70011223' }, { nit_ci: '4455667', razon_social: 'Lucía Mamani', contacto: '' }];
+  let mov = [], n = 0; const maxDto = 0.10;
+  const nombre = p => `${p.marca} ${p.codigo}${p.letra ? ' [' + p.letra + ']' : ''} ${p.color} T${p.talla}`;
+  const espera = ms => new Promise(r => setTimeout(r, ms));
+  return {
+    demo: true, hoy: hoyBO,
+    async sesion() { return false; },
+    async login() { await espera(150); },
+    async logout() {},
+    async perfil() { return { nombre: 'Encargado (demostración)', rol: 'encargado' }; },
+    async catalogo() { await espera(100); return cat.map(p => ({ ...p })); },
+    async descuentoMax() { return maxDto; },
+    async vendedoras() { return vend; },
+    async medios() { return ['Efectivo', 'QR', 'Tarjeta', 'Transferencia']; },
+    async clientes(q) { const t = String(q).trim().toLowerCase(); return t.length < 3 ? [] : clientes.filter(c => c.nit_ci.includes(t) || c.razon_social.toLowerCase().includes(t)); },
+    async registrarVenta({ vendedoraId, medio, factura, lineas }) {
+      await espera(250);
+      if (!vend.some(v => v.id === vendedoraId)) throw new Error('Elija la vendedora que realizó la venta.');
+      if (!medio) throw new Error('Elija el método de pago.');
+      if (factura.pide && ((factura.doc || '').trim().length < 4 || (factura.razon || '').trim().length < 2)) throw new Error('Para la factura anote NIT/CI y razón social.');
+      if (!lineas.length) throw new Error('No hay productos en la venta.');
+      if (lineas.length > 10) throw new Error('Máximo 10 líneas por venta.');
+      const usados = {}; let total = 0, dto = 0; const nuevos = []; const grupo = 'G' + Date.now();
+      for (const l of lineas) {
+        const p = cat.find(x => x.id === l.producto_id); if (!p) throw new Error('Producto no encontrado: ' + l.producto_id);
+        if (!(l.precio > 0)) throw new Error('Falta el precio de ' + nombre(p));
+        if (l.tipo === 'DEVOL_VENTA') { total -= l.precio; }
+        else {
+          if (l.precio < p.precio * (1 - maxDto) - 0.005) throw new Error(`Descuento mayor al permitido (${Math.round(maxDto * 100)} %) en ${p.codigo} T${p.talla}. Precio de lista Bs ${p.precio}`);
+          usados[p.id] = (usados[p.id] || 0) + 1;
+          if (usados[p.id] > p.stock) throw new Error(`Sin stock: ${p.codigo} ${p.color} T${p.talla} (disponible ${Math.max(p.stock, 0)})`);
+          total += l.precio; dto += Math.max(0, p.precio - l.precio);
+        }
+        nuevos.push({ numero: 'M' + String(900 + (++n)).padStart(5, '0'), hora: horaBO(), tipo: l.tipo === 'DEVOL_VENTA' ? 'DEVOL_VENTA' : 'VENTA', precio_unit: l.precio, estado: 'VIGENTE', grupo_venta: grupo, medio_pago: medio,
+          factura: factura.pide ? 'Pendiente' : 'No', producto: { codigo: p.codigo, letra: p.letra, color: p.color, talla: p.talla, marca: { nombre: p.marca } }, vendedora: { nombre: vend.find(v => v.id === vendedoraId).nombre }, _pid: p.id });
+      }
+      nuevos.forEach(m => { const p = cat.find(x => x.id === m._pid); p.stock += m.tipo === 'DEVOL_VENTA' ? 1 : -1; });
+      mov = nuevos.reverse().concat(mov);
+      return { numeros: nuevos.map(m => m.numero).reverse(), total, descuento: dto, grupo };
+    },
+    async ventasHoy() { await espera(80); return mov.map(m => ({ ...m })); },
+    async anular(numero, motivo) {
+      if ((motivo || '').trim().length < 3) throw new Error('Escriba el motivo de la anulación.');
+      const m = mov.find(x => x.numero === numero); if (!m) throw new Error('No se encontró el movimiento.'); if (m.estado === 'ANULADO') throw new Error('Ya estaba anulado.');
+      m.estado = 'ANULADO'; const p = cat.find(x => x.id === m._pid); p.stock += m.tipo === 'DEVOL_VENTA' ? -1 : 1;
+    }
+  };
+}

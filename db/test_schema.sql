@@ -72,6 +72,7 @@ insert into egreso (fecha, tipo, monto, medio, respaldo, registrado_por) values 
 update egreso set deducible = 'Sí';
 do $$ begin assert (select deducible from egreso) is null, 'el encargado no marca deducible'; end $$;
 do $$ begin assert (select count(*) from retiro) = 0; end $$;
+do $$ begin assert (select count(*) from v_catalogo) = 2 and (select marca from v_catalogo where id = 1) = 'Evertoons' and (select stock from v_catalogo where id = 1) = 2, 'v_catalogo'; end $$;
 -- el propietario marca deducible, pero no cambia el monto
 reset role; select t_login(1); set role authenticated;
 update egreso set deducible = 'No';

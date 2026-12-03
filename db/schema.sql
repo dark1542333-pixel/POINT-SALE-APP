@@ -149,6 +149,11 @@ from producto p
 left join movimiento m on m.producto_id = p.id and m.estado = 'VIGENTE'
 group by p.id;
 
+-- Catálogo para la pantalla de ventas: una fila por variante, con marca, precio de lista y stock.
+create view v_catalogo with (security_invoker = true) as
+select p.id, m.nombre as marca, p.codigo, p.letra, p.descripcion, p.color, p.talla, p.precio, s.stock
+from producto p join marca m on m.id = p.marca_id join v_stock s on s.producto_id = p.id;
+
 -- ---------- gastos y retiros ----------
 create table egreso (
   id             bigint generated always as identity primary key,
