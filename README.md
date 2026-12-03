@@ -12,6 +12,8 @@ Reemplaza al libro de Google Sheets v11 conservando sus reglas.
 ## Estado
 Fase 1 en curso: modelo de datos y permisos (`db/schema.sql`), venta atómica y anulación, probados con `db/test_schema.sql`.
 Costo promedio móvil y costo fijo de salida: `db/costos.sql`, probados con `db/test_costos.sql` (debe terminar con `ALL OK costos v1`).
+Clientes (NIT/CI único, se completan solos) y estructura de facturación: `db/facturacion.sql` con `db/test_facturacion.sql` (`ALL OK facturacion v1`). La vista `v_facturas_pendientes` lista las ventas que piden factura; las tablas `factura*` quedan listas para el SIAT.
+Orden de instalación: `schema.sql`, luego `costos.sql` y `facturacion.sql`.
 Pendiente: asientos contables, migración desde el libro (verificando contra el v11), pantallas.
 
 ## Probar el modelo localmente

@@ -49,6 +49,16 @@ create table medio_pago (
 );
 insert into medio_pago (nombre, orden) values ('Efectivo', 1), ('QR', 2), ('Tarjeta', 3), ('Transferencia', 4);
 
+-- Clientes que piden factura: se completan solos la próxima vez (NIT/CI único).
+create table cliente (
+  id           serial primary key,
+  nit_ci       text not null unique check (length(btrim(nit_ci)) >= 4),
+  razon_social text not null check (length(btrim(razon_social)) >= 2),
+  contacto     text,
+  creado       timestamptz not null default now(),
+  actualizado  timestamptz not null default now()
+);
+
 -- ---------- catálogo ----------
 create table producto (            -- una fila por variante: código + letra + color + talla
   id          serial primary key,
@@ -92,6 +102,7 @@ create table movimiento (
   nit_ci          text,
   razon_social    text,
   contacto        text,
+  cliente_id      int references cliente (id),
   costo_fijo      numeric(14,4),     -- costo de la salida, fijado por el cierre nocturno
   registrado_por  uuid not null references perfil (id),
   creado          timestamptz not null default now(),
@@ -219,6 +230,7 @@ alter table vendedora     enable row level security;
 alter table medio_pago    enable row level security;
 alter table producto      enable row level security;
 alter table movimiento    enable row level security;
+alter table cliente       enable row level security;
 alter table egreso        enable row level security;
 alter table retiro        enable row level security;
 alter table plan_cuenta   enable row level security;
@@ -233,6 +245,7 @@ create policy marca_crear on marca for insert with check (rol_actual() in ('prop
 create policy vendedora_ver on vendedora for select using (rol_actual() is not null);
 create policy vendedora_admin on vendedora for all using (rol_actual() = 'propietario') with check (rol_actual() = 'propietario');
 create policy medio_ver on medio_pago for select using (rol_actual() is not null);
+create policy cliente_ver on cliente for select using (rol_actual() is not null);   -- altas y cambios solo por registrar_venta
 create policy producto_ver on producto for select using (rol_actual() is not null);
 create policy producto_crear on producto for insert with check (rol_actual() in ('propietario', 'encargado'));
 create policy producto_precio on producto for update using (rol_actual() = 'propietario') with check (rol_actual() = 'propietario');
@@ -270,7 +283,7 @@ declare
   v_pide boolean := coalesce((p_factura ->> 'pide')::boolean, false);
   v_grupo text; v_ln jsonb; v_p producto%rowtype; v_precio numeric; v_tipo tipo_mov;
   v_disp int; v_usado int; v_total numeric := 0; v_dto numeric := 0; v_dpar numeric; v_nums text[] := '{}'; v_num text;
-  v_usados jsonb := '{}'::jsonb; v_cambio boolean := false;
+  v_usados jsonb := '{}'::jsonb; v_cambio boolean := false; v_cli int;
 begin
   if v_rol is null or v_rol = 'propietario' then
     raise exception 'El propietario no registra ventas: las registra el encargado.';
@@ -289,6 +302,14 @@ begin
 
   perform pg_advisory_xact_lock(hashtext('evertoons_ventas'));      -- una venta a la vez: el stock no se vende dos veces
   v_grupo := 'G' || to_char(now() at time zone 'America/La_Paz', 'YYYYMMDDHH24MISSMS');
+
+  if v_pide then                                  -- crea o actualiza el cliente (el NIT/CI es único)
+    insert into cliente (nit_ci, razon_social, contacto)
+    values (btrim(p_factura ->> 'doc'), btrim(p_factura ->> 'razon'), nullif(btrim(coalesce(p_factura ->> 'contacto', '')), ''))
+    on conflict (nit_ci) do update
+      set razon_social = excluded.razon_social, contacto = coalesce(excluded.contacto, cliente.contacto), actualizado = now()
+    returning id into v_cli;
+  end if;
 
   for v_ln in select * from jsonb_array_elements(p_lineas) loop
     select * into v_p from producto where id = (v_ln ->> 'producto_id')::int;
@@ -313,12 +334,12 @@ begin
       v_cambio := true; v_total := v_total - v_precio;
     end if;
     insert into movimiento (fecha, hora, tipo, producto_id, cantidad, precio_unit, precio_lista, descuento_par, medio_pago, vendedora_id,
-                            factura, grupo_venta, nit_ci, razon_social, contacto, obs, registrado_por)
+                            factura, grupo_venta, nit_ci, razon_social, contacto, cliente_id, obs, registrado_por)
     values ((now() at time zone 'America/La_Paz')::date, (now() at time zone 'America/La_Paz')::time(0), v_tipo, v_p.id, 1, v_precio, v_p.precio,
             case when v_tipo = 'VENTA' then v_dpar else 0 end, p_medio, p_vendedora_id,
             (case when v_pide then 'Pendiente' else 'No' end)::estado_factura, v_grupo,
             case when v_pide then btrim(p_factura ->> 'doc') end, case when v_pide then btrim(p_factura ->> 'razon') end,
-            case when v_pide then btrim(coalesce(p_factura ->> 'contacto', '')) end,
+            case when v_pide then btrim(coalesce(p_factura ->> 'contacto', '')) end, v_cli,
             nullif(concat_ws(' | ', case when v_tipo = 'DEVOL_VENTA' then 'Cambio de producto' end,
                              case when v_p.precio is not null and v_precio <> v_p.precio then 'Precio modificado (lista ' || v_p.precio || ')' end), ''),
             auth.uid())

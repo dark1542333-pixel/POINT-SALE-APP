@@ -46,6 +46,10 @@ do $$ declare r jsonb; begin
   r := registrar_venta(2, 'QR', '{"pide":true,"doc":"1234567","razon":"Perez"}', '[{"producto_id":1,"precio":300},{"producto_id":2,"precio":300}]');
   assert (r ->> 'total')::numeric = 600, 'segunda venta';
 end $$;
+do $$ begin
+  assert (select count(*) from cliente where nit_ci = '1234567' and razon_social = 'Perez') = 1, 'cliente creado';
+  assert (select count(*) from movimiento where cliente_id is not null) = 2, 'ventas ligadas al cliente';
+end $$;
 select t_espera_error($$select registrar_venta(1, 'QR', '{}', '[{"producto_id":2,"precio":300}]')$$, 'Sin stock');
 select t_espera_error($$select registrar_venta(1, 'QR', '{}', '[{"producto_id":1,"precio":200}]')$$, 'Descuento mayor');
 select t_espera_error($$select registrar_venta(1, 'QR', '{"pide":true,"doc":"1"}', '[{"producto_id":1,"precio":300}]')$$, 'NIT/CI');
