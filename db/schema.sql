@@ -103,13 +103,14 @@ create table movimiento (
   razon_social    text,
   contacto        text,
   cliente_id      int references cliente (id),
+  migrado         boolean not null default false,   -- fila histórica traída del libro (puede faltarle medio de pago o vendedora)
   costo_fijo      numeric(14,4),     -- costo de la salida, fijado por el cierre nocturno
   registrado_por  uuid not null references perfil (id),
   creado          timestamptz not null default now(),
   anulado_por     uuid references perfil (id),
   anulado_en      timestamptz,
   motivo_anulacion text,
-  check (tipo not in ('VENTA', 'DEVOL_VENTA') or (precio_unit is not null and medio_pago is not null and vendedora_id is not null)),
+  check (migrado or tipo not in ('VENTA', 'DEVOL_VENTA') or (precio_unit is not null and medio_pago is not null and vendedora_id is not null)),
   check (estado = 'VIGENTE' or (anulado_por is not null and motivo_anulacion is not null))
 );
 create index movimiento_producto_idx on movimiento (producto_id) where estado = 'VIGENTE';
