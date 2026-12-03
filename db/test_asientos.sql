@@ -66,6 +66,7 @@ select t_login(2);
 set role authenticated;
 select t_espera_error($$select generar_asientos()$$, 'Solo el propietario');
 reset role;
+select set_config('request.jwt.claim.sub', '', false);   -- vuelve a "sin sesión de usuario" (tarea programada)
 select set_config('request.jwt.claim.sub', '', false);   -- vuelve a la sesión sin usuario (tarea programada)
 
 -- primera corrida: 9 movimientos + 2 egresos + 2 retiros + 2 traslados + 1 pago = 16; 2 omitidos
