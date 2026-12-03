@@ -13,10 +13,10 @@
 --   * El cierre nocturno escribe el costo en movimiento.costo_fijo (una sola vez; el trigger lo protege).
 -- =====================================================================
 
--- Cálculo puro: devuelve el costo de cada movimiento vigente (de salida o de devolución de venta).
+-- Cálculo puro: devuelve el costo de cada movimiento vigente: el costo neto de las entradas y el costo promedio de las salidas.
 -- Uso interno: no se concede a los roles de la app (el encargado no debe ver costos).
 create function calcular_costos(p_iva numeric default null)
-returns table (movimiento_id bigint, costo numeric)
+returns table (movimiento_id bigint, tipo tipo_mov, costo numeric)
 language plpgsql stable security definer set search_path = public as $$
 declare
   v_iva numeric := coalesce(p_iva, (select (valor)::text::numeric from parametro where clave = 'iva'), 0);
@@ -49,13 +49,13 @@ begin
       if c is not null then v := v + r.cantidad * c; else unk := true; end if;
       s := s + r.cantidad;
       if not unk and s > 0 then last := v / s; end if;
-      if r.tipo = 'DEVOL_VENTA' then movimiento_id := r.id; costo := c; return next; end if;
+      movimiento_id := r.id; tipo := r.tipo; costo := c; return next;
     else                                      -- salida
       if avg is not null and s > 0 then v := v - least(r.cantidad, s) * avg; end if;
       s := s - r.cantidad;
       if avg is not null then last := avg; end if;
       if s <= 0 then v := 0; unk := false; end if;
-      movimiento_id := r.id; costo := avg; return next;
+      movimiento_id := r.id; tipo := r.tipo; costo := avg; return next;
     end if;
   end loop;
 end $$;
@@ -74,7 +74,8 @@ begin
   update movimiento m
      set costo_fijo = round(c.costo, 4)
     from calcular_costos() c
-   where m.id = c.movimiento_id and m.costo_fijo is null and c.costo is not null;
+   where m.id = c.movimiento_id and m.costo_fijo is null and c.costo is not null
+     and c.tipo in ('VENTA', 'SALIDA', 'DEVOL_COMPRA', 'AJUSTE_NEG', 'DEVOL_VENTA');   -- las entradas se costean solas; solo se fijan salidas y devoluciones de venta
   get diagnostics n = row_count;
   return n;
 end $$;

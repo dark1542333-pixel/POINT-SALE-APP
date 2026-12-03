@@ -42,6 +42,13 @@ def main(xlsx, out_sql, out_json):
     wb = openpyxl.load_workbook(xlsx, data_only=True, read_only=True)
     aviso = []
     sql = ['-- Carga generada por tools/migrar_libro.py desde ' + xlsx, 'begin;']
+    # --- parámetros (Config!C6..C11 y C33) ---
+    cc = {}
+    for i, r in enumerate(wb['Config'].iter_rows(min_row=5, max_row=33, values_only=True), start=5): cc[i] = r[2] if len(r) > 2 else None
+    for clave, fila in (('iva', 6), ('iue', 7), ('it', 8), ('descuento_max', 11)):
+        if num(cc.get(fila)) is not None: sql.append("update parametro set valor = '%s'::jsonb where clave = '%s';" % (repr(num(cc[fila])), clave))
+    sql.append("insert into parametro (clave, valor) values ('retencion', %s::jsonb) on conflict (clave) do update set valor = excluded.valor;" % q('"%s"' % ('Sí' if str(cc.get(9)) == 'Sí' else 'No')))
+    sql.append("update parametro set valor = %s::jsonb where clave = 'pago_defecto';" % q('"%s"' % ('Crédito' if str(cc.get(33)) == 'Crédito' else 'Efectivo')))
     # --- marcas y vendedoras (Config) ---
     cfg = list(wb['Config'].iter_rows(min_row=13, max_row=60, values_only=True))
     marcas = {}
@@ -120,19 +127,40 @@ def main(xlsx, out_sql, out_json):
     for r in rows(wb['Egresos']):
         if not r[0] or not r[3]: continue
         ded = r[6] if r[6] in ('Sí', 'No', 'Parcial') else None
-        ev.append('(%s,%s,%s,%s,%s,%s,%s,%s,\'%s\')' % (q(r[0]), q(r[1] or 'Otros'), q(r[2]), q(num(r[3])), q(r[4] or 'Efectivo'), q(r[5] or 'Ninguno'), q(ded), q(r[9]), MIGRACION_UID))
+        ev.append('(%s,%s,%s,%s,%s,%s,%s,%s,\'%s\')' % (q(r[0]), q(r[1] or 'Otros'), q(r[2]), q(num(r[3])), q(r[4] or 'Efectivo'), q(r[5] or 'Ninguno'), q(ded), 'null', MIGRACION_UID))
     if ev: sql.append('insert into egreso (fecha, tipo, detalle, monto, medio, respaldo, deducible, comprobante, registrado_por) values\n' + ',\n'.join(ev) + ';')
     rv = []
     for r in rows(wb['Retiros']):
         if not r[0] or not r[2]: continue
-        rv.append('(%s,%s,%s,%s,%s,%s,\'%s\')' % (q(r[0]), q(r[1]), q(num(r[2])), q('Banco' if str(r[3]) == 'Banco' else 'Efectivo'), q(r[4]), q(r[5]), MIGRACION_UID))
+        rv.append('(%s,%s,%s,%s,%s,%s,\'%s\')' % (q(r[0]), q(r[1]), q(num(r[2])), q('Banco' if str(r[3]) == 'Banco' else 'Efectivo'), q(r[4]), 'null', MIGRACION_UID))
     if rv: sql.append('insert into retiro (fecha, tipo, monto, medio, motivo, comprobante, registrado_por) values\n' + ',\n'.join(rv) + ';')
+    # --- traslados (Banco) y pagos a proveedores (Pagos_Prov) ---
+    tv = ["(%s,%s,%s,%s,'%s')" % (q(r[0]), q(r[1]), q(num(r[2])), q(r[3]), MIGRACION_UID) for r in rows(wb['Banco']) if r[0] and num(r[2])]
+    if tv: sql.append('insert into traslado (fecha, tipo, monto, detalle, registrado_por) values\n' + ',\n'.join(tv) + ';')
+    pv = ["(%s,%s,%s,%s,%s,%s,'%s')" % (q(r[0]), q(r[1]), q(num(r[2])), q(r[3] or 'Efectivo'), q(r[4]), q(r[5]), MIGRACION_UID) for r in rows(wb['Pagos_Prov']) if r[0] and num(r[2])]
+    if pv: sql.append('insert into pago_proveedor (fecha, proveedor, monto, medio, doc, observacion, registrado_por) values\n' + ',\n'.join(pv) + ';')
+    # --- asientos manuales que no se pueden derivar (saldo inicial de caja y bancos, fondo de caja chica) ---
+    import re
+    man = {}
+    for r in rows(wb['Diario']):
+        if r[0] and re.match(r'^C[IET]-\d{4}-\d+$', str(r[0])) and str(r[5]).startswith(('Saldo inicial de caja', 'Fondo inicial de caja')):
+            man.setdefault(str(r[0]), []).append(r)
+    for cid, ls in man.items():
+        t, g, n_ = cid.split('-')
+        sql.append("with c as (insert into comprobante (tipo, gestion, numero, fecha, glosa, origen, clase) values (%s,%s,%s,%s,%s,%s,'Manual') returning id) "
+                   "insert into diario_linea (comprobante_id, cuenta, debe, haber) select c.id, x.cta, x.d, x.h from c, (values %s) as x(cta, d, h);" % (
+                       q(t), g, int(n_), q(ls[0][1]), q(ls[0][5]), q(ls[0][2]),
+                       ','.join('(%s,%s,%s)' % (q(l[3]), num(l[6]) or 0, num(l[7]) or 0) for l in ls)))
+    # --- balance de comprobación del libro (hoja Contabilidad), para comparar ---
+    balance = {}
+    for r in wb['Contabilidad'].iter_rows(min_row=7, values_only=True):
+        if r[0] and re.match(r'^\d(\.\d+)+$', str(r[0])): balance[str(r[0])] = [num(r[2]) or 0.0, num(r[3]) or 0.0]
     sql.append('commit;')
     if pend: aviso.append('%d movimientos con producto sin identificar quedan en migracion_pendiente (no afectan el stock, igual que en el libro).' % len(pend))
     if n_sin_medio: aviso.append('%d ventas históricas sin precio o medio de pago se migran marcadas migrado=true.' % n_sin_medio)
     open(out_sql, 'w', encoding='utf-8').write('\n'.join(sql) + '\n')
     json.dump(dict(stock=esp_stock, costo_fijo=esp_fijo, valor_inventario=round(esp_valor, 2), n_movimientos=len(vals), n_pendientes=len(pend), n_productos=len(prods),
-                   n_egresos=len(ev), n_retiros=len(rv), avisos=aviso), open(out_json, 'w'), ensure_ascii=False, indent=1)
+                   n_egresos=len(ev), n_retiros=len(rv), balance=balance, avisos=aviso), open(out_json, 'w'), ensure_ascii=False, indent=1)
     print('Productos %d | Movimientos %d | Egresos %d | Retiros %d | Avisos %d' % (len(prods), len(vals), len(ev), len(rv), len(aviso)))
     for a in aviso[:15]: print(' -', a)
 
