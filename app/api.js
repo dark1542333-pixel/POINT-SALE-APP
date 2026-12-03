@@ -41,7 +41,12 @@ async function crearSupabase(cfg) {
         .select('numero, hora, tipo, precio_unit, estado, grupo_venta, medio_pago, factura, producto:producto_id(codigo, letra, color, talla, marca:marca_id(nombre)), vendedora:vendedora_id(nombre)')
         .eq('fecha', hoyBO()).in('tipo', ['VENTA', 'DEVOL_VENTA']).order('id', { ascending: false }));
     },
-    async anular(numero, motivo) { ok(await sb.rpc('anular_movimiento', { p_numero: numero, p_motivo: motivo })); }
+    async anular(numero, motivo) { ok(await sb.rpc('anular_movimiento', { p_numero: numero, p_motivo: motivo })); },
+    async panel() { return ok(await sb.rpc('panel_propietario')); },
+    async registrarRetiro({ tipo, monto, medio, motivo }) {
+      const { data: u } = await sb.auth.getUser();
+      ok(await sb.from('retiro').insert({ fecha: hoyBO(), tipo, monto, medio, motivo: motivo || null, registrado_por: u.user.id }));
+    }
   };
 }
 
@@ -60,15 +65,15 @@ function crearDemo() {
   base.forEach(([m, cod, let_, des, col, pr, tallas, st]) => tallas.forEach((t, i) => cat.push({ id: ++id, marca: marcas[m], codigo: cod, letra: let_, descripcion: des, color: col, talla: t, precio: pr, stock: st[i] })));
   const vend = [{ id: 1, nombre: 'Ana' }, { id: 2, nombre: 'Rosa' }, { id: 3, nombre: 'Sonia' }];
   const clientes = [{ nit_ci: '1234567', razon_social: 'Pérez Sociedad', contacto: '70011223' }, { nit_ci: '4455667', razon_social: 'Lucía Mamani', contacto: '' }];
-  let mov = [], n = 0; const maxDto = 0.10;
+  let mov = [], n = 0, rol = 'encargado'; const maxDto = 0.10;
   const nombre = p => `${p.marca} ${p.codigo}${p.letra ? ' [' + p.letra + ']' : ''} ${p.color} T${p.talla}`;
   const espera = ms => new Promise(r => setTimeout(r, ms));
   return {
     demo: true, hoy: hoyBO,
     async sesion() { return false; },
-    async login() { await espera(150); },
+    async login(email) { await espera(150); rol = /prop/i.test(email) ? 'propietario' : 'encargado'; },
     async logout() {},
-    async perfil() { return { nombre: 'Encargado (demostración)', rol: 'encargado' }; },
+    async perfil() { return { nombre: rol === 'propietario' ? 'Propietario (demostración)' : 'Encargado (demostración)', rol }; },
     async catalogo() { await espera(100); return cat.map(p => ({ ...p })); },
     async descuentoMax() { return maxDto; },
     async vendedoras() { return vend; },
@@ -99,6 +104,17 @@ function crearDemo() {
       mov = nuevos.reverse().concat(mov);
       return { numeros: nuevos.map(m => m.numero).reverse(), total, descuento: dto, grupo };
     },
+    async panel() {                                   // datos de ejemplo (en el modo real los calcula la base de datos)
+      await espera(200); const hoy = hoyBO(), serie = [];
+      const base = [1240, 860, 1520, 0, 2310, 1780, 940, 1390, 2050, 1120, 1675, 880, 1960, 1430];
+      for (let i = 13; i >= 0; i--) { const d = new Date(Date.now() - i * 864e5); serie.push({ fecha: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(d), total: base[13 - i] }); }
+      const ventasHoy = serie[13].total;
+      return { fecha: hoy, dia: { ventas: ventasHoy, pares: 5, descuento: 96, por_medio: [{ nombre: 'Efectivo', total: 780 }, { nombre: 'QR', total: 650 }], por_vendedora: [{ nombre: 'Ana', total: 1010 }, { nombre: 'Rosa', total: 420 }] },
+        mes: { ventas: 18240, pares: 61, margen: 6120.5, sin_costo: 2, por_marca: [{ nombre: 'Beira Río', total: 9860, pares: 29 }, { nombre: 'Vizzano', total: 5120, pares: 18 }, { nombre: 'Modare', total: 3260, pares: 14 }] },
+        serie, caja: { efectivo: 4180, chica: 250, banco: 12840.5 }, inventario: { pares: 633, valor: 102659.63 }, facturas: { n: 3, total: 1480 }, gastos_mes: 6300,
+        retiros_mes: { retiros: 1500, aportes: 0 }, ultimos_retiros: [{ fecha: hoy, tipo: 'Retiro', monto: 1500, medio: 'Efectivo', motivo: 'Uso personal' }] };
+    },
+    async registrarRetiro({ monto }) { await espera(150); if (!(monto > 0)) throw new Error('Anote un monto mayor a cero.'); },
     async ventasHoy() { await espera(80); return mov.map(m => ({ ...m })); },
     async anular(numero, motivo) {
       if ((motivo || '').trim().length < 3) throw new Error('Escriba el motivo de la anulación.');

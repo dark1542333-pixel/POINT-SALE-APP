@@ -16,8 +16,9 @@ Clientes (NIT/CI único, se completan solos) y estructura de facturación: `db/f
 Orden de instalación: `schema.sql`, luego `costos.sql` y `facturacion.sql`.
 Migración del libro v11: `tools/migrar_libro.py` genera la carga SQL y `tools/verificar_migracion.py` compara con lo que dice el libro. Con el libro DEMO (recalculado): 521 productos, 735 movimientos, 54 egresos y 10 retiros; el stock de los 521 productos y los 206 costos de salida coinciden con el libro. Las filas históricas sin medio de pago o vendedora se marcan `migrado` y los 63 movimientos con producto sin identificar quedan en `migracion_pendiente`. No se suben archivos de carga con datos reales a este repositorio (es público).
 Asientos contables (PUCT): `db/asientos.sql` con `db/test_asientos.sql` (`ALL OK asientos v1`). `generar_asientos()` crea los comprobantes CI/CE/CT de movimientos, gastos, retiros, traslados y pagos; las anulaciones se revierten. Con el libro DEMO genera 811 comprobantes y el balance de comprobación coincide con el del libro en las 31 cuentas (Debe = Haber = 520.366,34).
-Orden de instalación: `schema.sql`, `costos.sql`, `facturacion.sql`, `asientos.sql`.
+Orden de instalación: `schema.sql`, `costos.sql`, `facturacion.sql`, `asientos.sql`, `panel.sql`.
 Aplicación: `app/` (PWA instalable). Hecha la pantalla de ventas del encargado y la lista de ventas del día con anulación; funciona en modo demostración (ver `app/README.md`).
+Panel del propietario: `db/panel.sql` (`panel_propietario()`, con `db/test_panel.sql`, `ALL OK panel v1`) y pantalla en `app/` (ventas del día y del mes, margen, caja, banco, inventario a costo, facturas pendientes, gastos, retiros y aportes con alta desde el celular). Con el libro DEMO responde en unos 26 ms.
 Pendiente: valor del inventario con costo de reposición, pantallas (ventas, mercadería, gastos, panel).
 
 ## Probar el modelo localmente

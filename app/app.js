@@ -46,9 +46,54 @@ async function entrar() {
   S.vendId = Number(leer('vendedora')) || null; if (!S.vend.some(v => v.id === S.vendId)) S.vendId = null;
   montar();
 }
-function propietario() {
-  pantalla(`<div class="login"><h1>Hola, ${esc(S.perfil.nombre)}</h1><p class="sub">El panel del propietario es la siguiente etapa.<br>El propietario no registra ventas ni gastos: las registra el encargado.</p><button class="primario" id="sa">Salir</button></div>`);
-  $('#sa').addEventListener('click', salir);
+async function propietario() {
+  pantalla(`<header class="top"><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1f3a34"/><path d="M7 21c0-3 1-6 3-6 1.4 0 1.8 1.4 3.6 1.4 2.5 0 3.9-1.6 6.1-1.6 2 0 4.3 1.9 4.3 4.4v1.9c0 .8-.5 1.3-1.3 1.3H8.3c-.8 0-1.3-.5-1.3-1.3z" fill="#f6f4ef"/></svg><span>Evertoons</span></div>
+    <div class="quien"><span>${esc(S.perfil.nombre)}</span><button class="link" id="salir">Salir</button></div></header>
+    <main class="panel"><div class="ph"><div><h1>Panel</h1><p class="sub" id="pfecha"></p></div><button class="sec" id="pref">Actualizar</button></div><div id="pc"><p class="vacio">Cargando…</p></div></main>
+    <dialog id="dlgr"><form method="dialog"><h2>Retiro o aporte</h2>
+      <div class="chips" id="rtipo"><button type="button" class="chip on" data-v="Retiro">Retiro</button><button type="button" class="chip" data-v="Aporte">Aporte</button></div>
+      <label class="campo">Monto (Bs)<input id="rmonto" inputmode="decimal" required></label>
+      <div class="chips" id="rmedio"><button type="button" class="chip on" data-v="Efectivo">Efectivo</button><button type="button" class="chip" data-v="Banco">Banco</button></div>
+      <label class="campo">Motivo (opcional)<input id="rmot" autocomplete="off"></label><p class="error" id="rerr" role="alert"></p>
+      <div class="fila"><button value="no" class="sec" formnovalidate>Volver</button><button value="si" class="primario" id="rsi">Guardar</button></div></form></dialog>`);
+  $('#salir').addEventListener('click', salir); $('#pref').addEventListener('click', panelCargar);
+  for (const id of ['rtipo', 'rmedio']) $('#' + id).addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; document.querySelectorAll('#' + id + ' .chip').forEach(c => c.classList.toggle('on', c === b)); });
+  const dlg = $('#dlgr');
+  dlg.addEventListener('close', async () => {
+    if (dlg.returnValue !== 'si') return;
+    const monto = parseFloat(String($('#rmonto').value).replace(',', '.'));
+    try { await S.api.registrarRetiro({ tipo: $('#rtipo .on').dataset.v, monto, medio: $('#rmedio .on').dataset.v, motivo: $('#rmot').value.trim() }); aviso('Guardado.'); }
+    catch (e) { aviso(e.message, 'error'); }
+    panelCargar();
+  });
+  panelCargar();
+}
+const pn = n => { const v = Number(n || 0); return `<span class="${v < 0 ? 'neg' : ''}">${bs(v)}</span>`; };
+async function panelCargar() {
+  const c = $('#pc'); $('#pref').disabled = true;
+  let d; try { d = await S.api.panel(); } catch (e) { $('#pref').disabled = false; return (c.innerHTML = `<p class="error">${esc(e.message)}</p>`); }
+  $('#pref').disabled = false;
+  $('#pfecha').textContent = new Date(d.fecha + 'T12:00:00').toLocaleDateString('es-BO', { weekday: 'long', day: 'numeric', month: 'long' });
+  const max = Math.max(1, ...d.serie.map(x => x.total)), W = 20;
+  const barras = d.serie.map((x, i) => { const h = Math.max(2, Math.round(Math.max(0, x.total) / max * 70)); return `<rect x="${i * W + 2}" y="${76 - h}" width="${W - 5}" height="${h}" rx="3" class="${i === d.serie.length - 1 ? 'hoyb' : ''}"><title>${esc(x.fecha)}: ${bs(x.total)}</title></rect>`; }).join('');
+  const lista = (arr, vacio) => arr.length ? arr.map(x => `<li><span>${esc(x.nombre)}${x.pares != null ? ' <small>' + x.pares + ' pares</small>' : ''}</span><b>${bs(x.total)}</b></li>`).join('') : `<li class="vacio">${vacio}</li>`;
+  c.innerHTML = `<section class="hero"><span>Ventas de hoy</span><b>${bs(d.dia.ventas)}</b><small>${d.dia.pares} ${d.dia.pares === 1 ? 'par' : 'pares'}${d.dia.descuento > 0 ? ' · descuentos ' + bs(d.dia.descuento) : ''}</small>
+      <div class="chips mini">${d.dia.por_medio.map(m => `<span class="tag">${esc(m.nombre)} ${bs(m.total)}</span>`).join('')}</div></section>
+    <section class="card"><h2>Últimos 14 días</h2><svg viewBox="0 0 280 80" class="bars" role="img" aria-label="Ventas de los últimos 14 días">${barras}</svg></section>
+    <div class="kpis">
+      <div class="kpi"><span>Ventas del mes</span><b>${bs(d.mes.ventas)}</b><small>${d.mes.pares} pares</small></div>
+      <div class="kpi"><span>Margen bruto estimado</span><b>${pn(d.mes.margen)}</b><small>${d.mes.sin_costo ? d.mes.sin_costo + ' ventas sin costo' : 'sin IVA, antes de gastos'}</small></div>
+      <div class="kpi"><span>Caja (efectivo)</span><b>${pn(d.caja.efectivo)}</b><small>caja chica ${bs(d.caja.chica)}</small></div>
+      <div class="kpi"><span>Banco</span><b>${pn(d.caja.banco)}</b></div>
+      <div class="kpi"><span>Inventario a costo</span><b>${bs(d.inventario.valor)}</b><small>${d.inventario.pares} pares</small></div>
+      <div class="kpi ${d.facturas.n ? 'alerta' : ''}"><span>Facturas pendientes</span><b>${d.facturas.n}</b><small>${bs(d.facturas.total)}</small></div>
+      <div class="kpi"><span>Gastos del mes</span><b>${bs(d.gastos_mes)}</b></div>
+      <div class="kpi"><span>Retiros / aportes del mes</span><b>${bs(d.retiros_mes.retiros)}</b><small>aportes ${bs(d.retiros_mes.aportes)}</small></div></div>
+    <div class="dos"><section class="card"><h2>Hoy por vendedora</h2><ul class="lst">${lista(d.dia.por_vendedora, 'Sin ventas hoy')}</ul></section>
+      <section class="card"><h2>Mes por marca</h2><ul class="lst">${lista(d.mes.por_marca, 'Sin ventas este mes')}</ul></section></div>
+    <section class="card"><div class="ph"><h2>Retiros y aportes</h2><button class="primario" id="rnuevo">Anotar</button></div>
+      <ul class="lst">${d.ultimos_retiros.length ? d.ultimos_retiros.map(r => `<li><span>${esc(r.tipo)} · ${esc(r.medio)}${r.motivo ? ' · ' + esc(r.motivo) : ''} <small>${esc(r.fecha)}</small></span><b>${bs(r.monto)}</b></li>`).join('') : '<li class="vacio">Todavía no hay registros</li>'}</ul></section>`;
+  $('#rnuevo').addEventListener('click', () => { $('#rmonto').value = ''; $('#rmot').value = ''; $('#rerr').textContent = ''; $('#dlgr').showModal(); });
 }
 async function salir() { await S.api.logout(); location.reload(); }
 
