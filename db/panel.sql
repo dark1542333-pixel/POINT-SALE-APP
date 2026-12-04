@@ -52,7 +52,7 @@ begin
       'banco', coalesce((select s from saldo where cuenta = cta('BANCOS')), 0)),
     'inventario', jsonb_build_object('pares', (select coalesce(sum(stock), 0) from v_stock), 'valor', coalesce((select s from saldo where cuenta = cta('INV')), 0)),
     'facturas', (select jsonb_build_object('n', count(*), 'total', coalesce(sum(total), 0)) from v_facturas_pendientes),
-    'gastos_mes', coalesce((select sum(monto) from egreso where fecha >= mes_ini and fecha <= hoy), 0),
+    'gastos_mes', coalesce((select sum(monto) from egreso where estado = 'VIGENTE' and fecha >= mes_ini and fecha <= hoy), 0),
     'retiros_mes', jsonb_build_object(
       'retiros', coalesce((select sum(monto) from retiro where tipo = 'Retiro' and fecha >= mes_ini and fecha <= hoy), 0),
       'aportes', coalesce((select sum(monto) from retiro where tipo = 'Aporte' and fecha >= mes_ini and fecha <= hoy), 0)),

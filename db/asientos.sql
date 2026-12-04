@@ -181,7 +181,7 @@ begin
   end loop;
 
   -- 3) egresos
-  for r in select * from egreso where comprobante is null order by id loop
+  for r in select * from egreso where comprobante is null and estado = 'VIGENTE' order by id loop
     cuenta_g := case r.tipo when 'Alquiler' then cta('ALQ') when 'Sueldo vendedora' then cta('SUELDO') when 'Luz' then cta('LUZ') when 'Agua' then cta('AGUA')
                   when 'Teléfono e Internet' then cta('TEL') when 'Compra menor' then cta('MENORES') when 'Comisión bancaria' then cta('COMIS') when 'Otro gasto' then cta('OTROS') end;
     cuenta_m := case r.medio when 'Efectivo' then cta('CAJA') when 'Caja chica' then cta('CHICA') when 'Banco' then cta('BANCOS') end;
@@ -189,7 +189,13 @@ begin
       omit := omit || jsonb_build_array(jsonb_build_object('origen', 'egreso ' || r.id, 'motivo', 'tipo o medio no válido')); continue; end if;
     L := asiento_dr('[]'::jsonb, cuenta_g, r.monto); L := asiento_cr(L, cuenta_m, r.monto);
     v_id := crear_comprobante(r.fecha, r.tipo || case when coalesce(r.detalle, '') <> '' then ' – ' || btrim(r.detalle) else '' end || ' [' || coalesce(nullif(btrim(r.respaldo), ''), 'sin respaldo') || ']', 'EGRESO', L);
-    update egreso set comprobante = comprobante_etiqueta(v_id) where id = r.id; n := n + 1;
+    update egreso set comprobante = comprobante_etiqueta(v_id), comprobante_id = v_id where id = r.id; n := n + 1;
+  end loop;
+  -- 3b) reversión de egresos ya contabilizados que luego se anularon
+  for r in select id, fecha, comprobante_id, comprobante from egreso where estado = 'ANULADO' and comprobante_id is not null and reversion is null order by id loop
+    select jsonb_agg(jsonb_build_object('cta', cuenta, 'debe', haber, 'haber', debe) order by id) into L from diario_linea where comprobante_id = r.comprobante_id;
+    v_id := crear_comprobante(r.fecha, 'REVERSIÓN gasto ' || r.comprobante || ' (anulado)', 'EGRESO', L, 'Reversión');
+    update egreso set reversion = comprobante_etiqueta(v_id) where id = r.id; n := n + 1;
   end loop;
 
   -- 4) retiros y aportes del propietario

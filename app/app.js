@@ -98,7 +98,21 @@ const TIPOS_GASTO = ['Alquiler', 'Sueldo vendedora', 'Luz', 'Agua', 'Teléfono e
 const MEDIOS_GASTO = ['Efectivo', 'Caja chica', 'Banco'], RESP_GASTO = ['Factura', 'Recibo', 'Sin respaldo'];
 const G = { tipo: '', medio: 'Efectivo', resp: 'Recibo', enviando: false };
 const chipsG = (id, arr, sel) => `<div class="chips" id="${id}">${arr.map(x => `<button type="button" class="chip ${x === sel ? 'on' : ''}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
-const filaGasto = g => `<li><span>${esc(g.tipo)}${g.detalle ? ' · ' + esc(g.detalle) : ''} <small>${esc(g.medio)} · ${esc(g.respaldo)}${g.fecha ? ' · ' + esc(g.fecha) : ''}</small></span><b>${bs(g.monto)}</b></li>`;
+const anul = g => g.estado === 'ANULADO';
+const filaGasto = g => `<li data-id="${g.id}" class="${anul(g) ? 'x' : ''}"><span>${esc(g.tipo)}${g.detalle ? ' · ' + esc(g.detalle) : ''} <small>${esc(g.medio)} · ${esc(g.respaldo)}${anul(g) ? ' · ANULADO: ' + esc(g.motivo_anulacion || '') : ''}</small></span><span class="ded"><b>${bs(g.monto)}</b>${anul(g) ? '' : '<button class="link rojo ang">Anular</button>'}</span></li>`;
+function pedirMotivo(titulo, texto) {
+  return new Promise(res => {
+    const d = document.createElement('dialog'); d.innerHTML = `<form method="dialog"><h2>${esc(titulo)}</h2><p>${esc(texto)}</p><label class="campo">Motivo<input id="pmot" autocomplete="off"></label><p class="error" id="perr" role="alert"></p>
+      <div class="fila"><button value="no" class="sec" formnovalidate>Volver</button><button value="si" class="peligro" id="pok">Anular</button></div></form>`;
+    document.body.appendChild(d); let hecho = false;
+    d.querySelector('#pok').addEventListener('click', e => { e.preventDefault(); const m = d.querySelector('#pmot').value.trim(); if (m.length < 3) return (d.querySelector('#perr').textContent = 'Escriba el motivo de la anulación.'); hecho = true; d.close(); res(m); });
+    d.addEventListener('close', () => { d.remove(); if (!hecho) res(null); }); d.showModal();
+  });
+}
+async function anularGastoUI(id, g, despues) {
+  const m = await pedirMotivo('Anular gasto', `${g.tipo} por ${bs(g.monto)}. El gasto queda registrado como anulado y su asiento se revierte.`); if (!m) return;
+  try { await S.api.anularGasto(id, m); aviso('Gasto anulado.'); } catch (e) { aviso(e.message, 'error'); } despues();
+}
 async function gastoVista() {
   const v = $('#gastov');
   v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Gastos</h1><p class="sub">Anote cada gasto del local cuando lo paga.</p></div></div>
@@ -114,6 +128,7 @@ async function gastoVista() {
     document.querySelectorAll('#' + id + ' .chip').forEach(c => c.classList.toggle('on', c === b)); gastoCheck(); });
   $('#gmonto').addEventListener('input', gastoCheck); $('#gdet').addEventListener('input', gastoCheck);
   $('#greg').addEventListener('click', gastoRegistrar);
+  $('#glista').addEventListener('click', e => { if (!e.target.closest('.ang')) return; const id = Number(e.target.closest('li').dataset.id); anularGastoUI(id, S.gastosHoy.find(g => g.id === id), gastoLista); });
   gastoCheck(); gastoLista();
 }
 function gastoCheck() {
@@ -125,9 +140,10 @@ function gastoCheck() {
 async function gastoLista() {
   let l; try { l = await S.api.gastos(S.api.hoy()); } catch (e) { return ($('#glista').innerHTML = `<li class="error">${esc(e.message)}</li>`); }
   if (!$('#glista')) return;
-  $('#gtot').textContent = l.length ? '· ' + bs(l.reduce((a, g) => a + Number(g.monto), 0)) : '';
-  $('#glista').innerHTML = l.length ? l.map(filaGasto).join('') : '<li class="vacio">Todavía no hay gastos hoy</li>';
+  const vig = l.filter(g => !anul(g)); $('#gtot').textContent = vig.length ? '· ' + bs(vig.reduce((a, g) => a + Number(g.monto), 0)) : '';
+  S.gastosHoy = l; $('#glista').innerHTML = l.length ? l.map(filaGasto).join('') : '<li class="vacio">Todavía no hay gastos hoy</li>';
 }
+
 async function gastoRegistrar() {
   if (G.enviando) return; G.enviando = true; $('#greg').disabled = true;
   try { await S.api.registrarGasto({ tipo: G.tipo, monto: num($('#gmonto').value), medio: G.medio, respaldo: G.resp, detalle: $('#gdet').value.trim() });
@@ -138,10 +154,11 @@ async function gastoRegistrar() {
 async function gastosProp() {
   const v = $('#pv'); v.innerHTML = '<p class="vacio">Cargando…</p>';
   const hoy = S.api.hoy(); let l; try { l = await S.api.gastos(hoy.slice(0, 8) + '01'); } catch (e) { return (v.innerHTML = `<p class="error">${esc(e.message)}</p>`); }
-  const total = l.reduce((a, g) => a + Number(g.monto), 0), sin = l.filter(g => !g.deducible).length;
-  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Gastos del mes</h1><p class="sub">${l.length} gastos · ${bs(total)}${sin ? ' · <b>' + sin + ' sin marcar</b>' : ''}</p></div></div>
-    <section class="card"><ul class="lst gl">${l.length ? l.map(g => `<li data-id="${g.id}"><span>${esc(g.tipo)}${g.detalle ? ' · ' + esc(g.detalle) : ''} <small>${esc(g.fecha)} · ${esc(g.medio)} · ${esc(g.respaldo)}</small></span>
-      <span class="ded"><b>${bs(g.monto)}</b><select aria-label="Deducible">${['', 'Sí', 'No', 'Parcial'].map(o => `<option value="${o}" ${(g.deducible || '') === o ? 'selected' : ''}>${o || 'Deducible…'}</option>`).join('')}</select></span></li>`).join('') : '<li class="vacio">No hay gastos este mes</li>'}</ul></section></div>`;
+  const vig = l.filter(g => !anul(g)), total = vig.reduce((a, g) => a + Number(g.monto), 0), sin = vig.filter(g => !g.deducible).length;
+  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Gastos del mes</h1><p class="sub">${vig.length} gastos · ${bs(total)}${sin ? ' · <b>' + sin + ' sin marcar</b>' : ''}</p></div></div>
+    <section class="card"><ul class="lst gl">${l.length ? l.map(g => `<li data-id="${g.id}" class="${anul(g) ? 'x' : ''}"><span>${esc(g.tipo)}${g.detalle ? ' · ' + esc(g.detalle) : ''} <small>${esc(g.fecha)} · ${esc(g.medio)} · ${esc(g.respaldo)}${anul(g) ? ' · ANULADO: ' + esc(g.motivo_anulacion || '') : ''}</small></span>
+      <span class="ded"><b>${bs(g.monto)}</b>${anul(g) ? '' : `<button class="link rojo ang">Anular</button><select aria-label="Deducible">${['', 'Sí', 'No', 'Parcial'].map(o => `<option value="${o}" ${(g.deducible || '') === o ? 'selected' : ''}>${o || 'Deducible…'}</option>`).join('')}</select>`}</span></li>`).join('') : '<li class="vacio">No hay gastos este mes</li>'}</ul></section></div>`;
+  v.querySelector('.gl').addEventListener('click', e => { if (!e.target.closest('.ang')) return; const id = Number(e.target.closest('li').dataset.id); anularGastoUI(id, l.find(g => g.id === id), gastosProp); });
   v.querySelector('.gl').addEventListener('change', async e => { const li = e.target.closest('li[data-id]'); if (!li) return;
     try { await S.api.marcarDeducible(Number(li.dataset.id), e.target.value || null); aviso('Guardado.'); } catch (err) { aviso(err.message, 'error'); } });
 }

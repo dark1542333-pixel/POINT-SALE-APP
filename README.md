@@ -21,7 +21,8 @@ Aplicación: `app/` (PWA instalable). Hecha la pantalla de ventas del encargado 
 Panel del propietario: `db/panel.sql` (`panel_propietario()`, con `db/test_panel.sql`, `ALL OK panel v1`) y pantalla en `app/` (ventas del día y del mes, margen, caja, banco, inventario a costo, facturas pendientes, gastos, retiros y aportes con alta desde el celular). Con el libro DEMO responde en unos 26 ms.
 Mercadería y precios del propietario: `db/mercaderia.sql` (`registrar_compra()` con productos nuevos, `costos_actuales()`, `cambiar_precios()` con historial en `precio_historial`; solo el propietario) con `db/test_mercaderia.sql` (`ALL OK mercaderia v1`). En la app, pestañas "Mercadería" (compra con proveedor, respaldo, forma de pago incl. crédito, producto nuevo por tallas) y "Precios" (por modelo y color, con ganancia estimada).
 Gastos: `db/gastos.sql` (`registrar_egreso()`, solo el encargado; valida tipo, medio y respaldo; la comisión bancaria sale solo del banco) con `db/test_gastos.sql` (`ALL OK gastos v1`). En la app, el encargado tiene la pestaña "Gastos" y el propietario revisa los del mes y marca el deducible (Sí / No / Parcial).
-Pendiente: anular un gasto mal anotado, valor del inventario con costo de reposición, ingreso de mercadería por el encargado, SIAT.
+Anulación de gastos: `anular_egreso()` (el encargado el mismo día, el propietario cualquier día; motivo obligatorio; nunca se borra). Si el gasto ya tenía asiento, `generar_asientos()` crea el comprobante de reversión.
+Pendiente: valor del inventario con costo de reposición, ingreso de mercadería por el encargado, SIAT.
 
 ## Probar el modelo localmente
 ```

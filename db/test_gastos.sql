@@ -40,6 +40,31 @@ begin
   update egreso set deducible = 'Sí' where id = id1; assert (select deducible from egreso where id = id1) = 'Sí', 'propietario marca deducible';
   r := generar_asientos(); assert (r ->> 'creados')::int = 3, 'asientos de gastos: ' || r::text;
   assert (select coalesce(sum(debe), 0) = coalesce(sum(haber), 0) and sum(debe) = 117.5 from diario_linea), 'diario cuadra 117.50';
+  -- anulación: gasto ya contabilizado (Luz 85.5) lo anula el propietario -> reversión; gasto sin contabilizar se anula sin asiento
+  perform anular_egreso(id1, 'Error de monto');
+  r := generar_asientos(); assert (r ->> 'creados')::int = 1, 'reversión creada: ' || r::text;
+  assert (select count(*) from comprobante where clase = 'Reversión' and glosa like 'REVERSIÓN gasto%') = 1, 'comprobante de reversión';
+  assert (select coalesce(sum(debe), 0) = coalesce(sum(haber), 0) from diario_linea), 'diario cuadra tras reversión';
+  assert (select reversion is not null from egreso where id = id1), 'reversión enlazada';
+  assert (select sum(d.debe) - sum(d.haber) from diario_linea d where d.cuenta = cta('LUZ')) = 0, 'la cuenta Luz queda en cero';
+  r := generar_asientos(); assert (r ->> 'creados')::int = 0, 'no repite la reversión';
+  falla := false; begin perform anular_egreso(id1, 'otra vez'); exception when others then falla := true; end; assert falla, 'ya anulado';
+  falla := false; begin update egreso set estado = 'VIGENTE' where id = id1; exception when others then falla := true; end; assert falla, 'no se reactiva';
+  assert (select gastos_mes from (select (panel_propietario() ->> 'gastos_mes')::numeric as gastos_mes) x) = 32, 'panel excluye el anulado (20 + 12)';
+  -- encargado: anula el mismo día; no anula uno de otro día; motivo obligatorio
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', false);
+  id1 := registrar_egreso('Agua', 30, 'Efectivo', 'Recibo');
+  falla := false; begin perform anular_egreso(id1, ''); exception when others then falla := true; end; assert falla, 'motivo obligatorio';
+  perform anular_egreso(id1, 'Se anotó dos veces');
+  assert (select estado from egreso where id = id1) = 'ANULADO' and (select count(*) from comprobante where glosa like '%Agua%') = 0, 'anulado sin asiento';
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', false);
+  perform generar_asientos();
+  assert (select count(*) from comprobante where glosa like '%Agua%') = 0, 'un gasto anulado antes de contabilizar nunca genera asiento';
+  reset role; alter table egreso disable trigger egreso_solo_deducible;       -- solo la prueba: simula un gasto de ayer
+  update egreso set fecha = fecha - 1 where id = (select min(id) from egreso where estado = 'VIGENTE');
+  alter table egreso enable trigger egreso_solo_deducible; set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', false);
+  falla := false; begin perform anular_egreso((select min(id) from egreso where estado = 'VIGENTE'), 'ayer'); exception when others then falla := true; end; assert falla, 'encargado no anula de otro día';
   reset role;
   raise notice 'ALL OK gastos v1';
 end $$;

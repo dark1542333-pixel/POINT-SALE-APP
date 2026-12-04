@@ -165,13 +165,23 @@ create table egreso (
   respaldo       text not null,
   deducible      text check (deducible in ('Sí', 'No', 'Parcial')),   -- lo marca el propietario
   comprobante    text,
+  comprobante_id bigint,                         -- asiento generado (para poder revertirlo si se anula)
   registrado_por uuid not null references perfil (id),
-  creado         timestamptz not null default now()
+  creado         timestamptz not null default now(),
+  estado         text not null default 'VIGENTE' check (estado in ('VIGENTE', 'ANULADO')),
+  anulado_por    uuid references perfil (id),
+  anulado_en     timestamptz,
+  motivo_anulacion text,
+  reversion      text,                           -- etiqueta del comprobante que revirtió el asiento
+  check (estado = 'VIGENTE' or (anulado_por is not null and motivo_anulacion is not null))
 );
 create function egreso_solo_deducible() returns trigger language plpgsql as $$
 begin
-  if (to_jsonb(new) - 'deducible' - 'comprobante') is distinct from (to_jsonb(old) - 'deducible' - 'comprobante') then
-    raise exception 'Un egreso solo admite cambiar el deducible.';
+  if (to_jsonb(new) - 'deducible' - 'comprobante' - 'comprobante_id' - 'reversion' - 'estado' - 'anulado_por' - 'anulado_en' - 'motivo_anulacion')
+     is distinct from (to_jsonb(old) - 'deducible' - 'comprobante' - 'comprobante_id' - 'reversion' - 'estado' - 'anulado_por' - 'anulado_en' - 'motivo_anulacion') then
+    raise exception 'Un egreso solo admite cambiar el deducible o anularse.';
+  end if;
+  if old.estado = 'ANULADO' and new.estado <> 'ANULADO' then raise exception 'Un gasto anulado no se reactiva.';
   end if;
   return new;
 end $$;

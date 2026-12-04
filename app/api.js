@@ -65,7 +65,8 @@ async function crearSupabase(cfg) {
     },
     async cambiarPrecios(cambios, nota) { return ok(await sb.rpc('cambiar_precios', { p_cambios: cambios, p_nota: nota || null })); },
     async registrarGasto({ tipo, monto, medio, respaldo, detalle }) { return ok(await sb.rpc('registrar_egreso', { p_tipo: tipo, p_monto: monto, p_medio: medio, p_respaldo: respaldo, p_detalle: detalle || null })); },
-    async gastos(desde) { return ok(await sb.from('egreso').select('id, fecha, tipo, detalle, monto, medio, respaldo, deducible').gte('fecha', desde).order('id', { ascending: false }).limit(300)); },
+    async gastos(desde) { return ok(await sb.from('egreso').select('id, fecha, tipo, detalle, monto, medio, respaldo, deducible, estado, motivo_anulacion').gte('fecha', desde).order('id', { ascending: false }).limit(300)); },
+    async anularGasto(id, motivo) { ok(await sb.rpc('anular_egreso', { p_id: id, p_motivo: motivo })); },
     async marcarDeducible(id, valor) { const r = ok(await sb.from('egreso').update({ deducible: valor }).eq('id', id).select('id')); if (!r.length) throw new Error('No se pudo marcar: solo el propietario puede.'); }
   };
 }
@@ -82,7 +83,7 @@ function crearDemo() {
     [3, '23.70102', '', 'Zapato escolar', 'Negro', 260, [34, 35, 36], [4, 3, 2]]
   ];
   let id = 0; const cat = [];
-  let gid = 2; const gastos = [{ id: 1, fecha: hoyBO(), tipo: 'Luz', detalle: null, monto: 85.5, medio: 'Efectivo', respaldo: 'Factura', deducible: null }, { id: 2, fecha: hoyBO(), tipo: 'Compra menor', detalle: 'Bolsas', monto: 20, medio: 'Caja chica', respaldo: 'Sin respaldo', deducible: null }];
+  let gid = 2; const gastos = [{ id: 1, fecha: hoyBO(), tipo: 'Luz', detalle: null, monto: 85.5, medio: 'Efectivo', respaldo: 'Factura', deducible: null, estado: 'VIGENTE' }, { id: 2, fecha: hoyBO(), tipo: 'Compra menor', detalle: 'Bolsas', monto: 20, medio: 'Caja chica', respaldo: 'Sin respaldo', deducible: null, estado: 'VIGENTE' }];
   base.forEach(([m, cod, let_, des, col, pr, tallas, st]) => tallas.forEach((t, i) => cat.push({ id: ++id, marca: marcas[m], codigo: cod, letra: let_, descripcion: des, color: col, talla: t, precio: pr, stock: st[i] })));
   const vend = [{ id: 1, nombre: 'Ana' }, { id: 2, nombre: 'Rosa' }, { id: 3, nombre: 'Sonia' }];
   const clientes = [{ nit_ci: '1234567', razon_social: 'Pérez Sociedad', contacto: '70011223' }, { nit_ci: '4455667', razon_social: 'Lucía Mamani', contacto: '' }];
@@ -172,9 +173,10 @@ function crearDemo() {
       if (!(monto > 0)) throw new Error('Anote un monto mayor a cero.');
       if (tipo === 'Comisión bancaria' && medio !== 'Banco') throw new Error('La comisión bancaria sale del banco.');
       if (['Otro gasto', 'Compra menor'].includes(tipo) && (detalle || '').trim().length < 3) throw new Error('Escriba en qué se gastó.');
-      gastos.unshift({ id: ++gid, fecha: hoyBO(), tipo, detalle: (detalle || '').trim() || null, monto, medio, respaldo, deducible: null }); return gid;
+      gastos.unshift({ id: ++gid, fecha: hoyBO(), tipo, detalle: (detalle || '').trim() || null, monto, medio, respaldo, deducible: null, estado: 'VIGENTE' }); return gid;
     },
     async gastos(desde) { await espera(80); return gastos.filter(g => g.fecha >= desde).map(g => ({ ...g })); },
+    async anularGasto(id, motivo) { await espera(100); if ((motivo || '').trim().length < 3) throw new Error('Escriba el motivo de la anulación.'); const g = gastos.find(x => x.id === id); if (g) { g.estado = 'ANULADO'; g.motivo_anulacion = motivo.trim(); } },
     async marcarDeducible(id, valor) { const g = gastos.find(x => x.id === id); if (g) g.deducible = valor; },
     async ventasHoy() { await espera(80); return mov.map(m => ({ ...m })); },
     async anular(numero, motivo) {
