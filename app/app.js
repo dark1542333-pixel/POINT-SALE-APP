@@ -49,7 +49,7 @@ async function entrar() {
 async function propietario() {
   pantalla(`<header class="top"><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1f3a34"/><path d="M7 21c0-3 1-6 3-6 1.4 0 1.8 1.4 3.6 1.4 2.5 0 3.9-1.6 6.1-1.6 2 0 4.3 1.9 4.3 4.4v1.9c0 .8-.5 1.3-1.3 1.3H8.3c-.8 0-1.3-.5-1.3-1.3z" fill="#f6f4ef"/></svg><span>Evertoons</span></div>
     <div class="quien"><span>${esc(S.perfil.nombre)}</span><button class="link" id="salir">Salir</button></div></header>
-    <nav class="tabs" id="ptabs"><button data-t="panel" class="on">Panel</button><button data-t="compra">Mercadería</button><button data-t="precios">Precios</button><button data-t="gastos">Gastos</button></nav>
+    <nav class="tabs" id="ptabs"><button data-t="panel" class="on">Panel</button><button data-t="compra">Mercadería</button><button data-t="precios">Precios</button><button data-t="gastos">Gastos</button><button data-t="analisis">Análisis</button></nav>
     <main><div id="pv"></div></main>
     <dialog id="dlgp"><form method="dialog"><h2 id="pgt">Precio</h2><p class="et" id="pgs"></p>
       <div class="et">Colores</div><div class="chips" id="pgc"></div>
@@ -91,7 +91,7 @@ function pestanaProp(t) {
   if (t === 'panel') {
     v.innerHTML = '<div class="panel"><div class="ph"><div><h1>Panel</h1><p class="sub" id="pfecha"></p></div><button class="sec" id="pref">Actualizar</button></div><div id="pc"><p class="vacio">Cargando…</p></div></div>';
     $('#pref').addEventListener('click', panelCargar); panelCargar();
-  } else if (t === 'compra') compraVista(); else if (t === 'gastos') gastosProp(); else preciosVista();
+  } else if (t === 'compra') compraVista(); else if (t === 'gastos') gastosProp(); else if (t === 'analisis') analisisVista(); else preciosVista();
 }
 /* ---------- gastos ---------- */
 const TIPOS_GASTO = ['Alquiler', 'Sueldo vendedora', 'Luz', 'Agua', 'Teléfono e Internet', 'Compra menor', 'Comisión bancaria', 'Otro gasto'];
@@ -161,6 +161,47 @@ async function gastosProp() {
   v.querySelector('.gl').addEventListener('click', e => { if (!e.target.closest('.ang')) return; const id = Number(e.target.closest('li').dataset.id); anularGastoUI(id, l.find(g => g.id === id), gastosProp); });
   v.querySelector('.gl').addEventListener('change', async e => { const li = e.target.closest('li[data-id]'); if (!li) return;
     try { await S.api.marcarDeducible(Number(li.dataset.id), e.target.value || null); aviso('Guardado.'); } catch (err) { aviso(err.message, 'error'); } });
+}
+
+/* ---------- análisis: qué reponer y qué rebajar (propietario) ---------- */
+const A = { sec: 'repo' };
+async function analisisVista() {
+  const v = $('#pv');
+  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Análisis</h1><p class="sub" id="asub"></p></div></div>
+    <div class="chips" id="asec" style="margin-bottom:12px"><button class="chip ${A.sec === 'repo' ? 'on' : ''}" data-s="repo">Qué reponer</button><button class="chip ${A.sec === 'reb' ? 'on' : ''}" data-s="reb">Qué rebajar</button></div><div id="ac"><p class="vacio">Cargando…</p></div></div>`;
+  $('#asec').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; A.sec = b.dataset.s; document.querySelectorAll('#asec .chip').forEach(c => c.classList.toggle('on', c === b)); analisisCargar(); });
+  analisisCargar();
+}
+async function analisisCargar() {
+  const c = $('#ac'); c.innerHTML = '<p class="vacio">Cargando…</p>';
+  try { if (A.sec === 'repo') await reposicionVer(c); else await rebajasVer(c); } catch (e) { if ($('#ac')) $('#ac').innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+async function reposicionVer(c) {
+  const [d] = await Promise.all([S.api.reposicion(), datosProp()]); if (!$('#asub')) return;
+  $('#asub').textContent = `Demanda de los últimos ${d.ventana} días · meta: ${d.semanas_objetivo} semanas de venta en almacén`;
+  const f = d.filas, ab = f.filter(x => x.prio !== 'C'), tot = ab.reduce((s, x) => s + x.sug, 0);
+  c.innerHTML = !f.length ? '<section class="card"><p class="vacio">No hay nada que reponer: el stock cubre la demanda.</p></section>' :
+    `<section class="card"><div class="ph"><div><b>${d.total} variantes por reponer</b>${d.total > f.length ? ` <small>(se muestran ${f.length})</small>` : ''}<br><small>A y B: ${ab.length} variantes, ${tot} pares</small></div><button class="primario" id="aprep" ${ab.length ? '' : 'disabled'}>Preparar compra (A y B)</button></div>
+      <ul class="lst">${f.map(x => `<li><span><span class="tag">${esc(x.prio)}</span> <b>${esc(x.marca)} ${esc(x.codigo)}${x.letra ? ' [' + esc(x.letra) + ']' : ''}</b> ${esc(x.color)} <b>T${esc(x.talla)}</b><br><small>${x.estado === 'AGOTADO' ? '<b class="neg">Agotado</b>' : 'Quedan ' + x.stock} · vende ${Number(x.vel).toFixed(1)} por semana${x.stock > 0 ? ' · alcanza ' + x.cob_sem + ' sem' : ''}</small></span><b>Pedir ${x.sug}</b></li>`).join('')}</ul></section>
+      <p class="et">Prioridad A: tallas que más se venden (70 % de las ventas); B: hasta el 90 %; C: el resto.</p>`;
+  const bt = $('#aprep'); if (bt) bt.addEventListener('click', () => {
+    for (const x of ab) { const ya = C.lineas.find(l => l.id === x.id); if (ya) ya.cantidad = Math.max(ya.cantidad, x.sug); else C.lineas.push({ id: x.id, cantidad: x.sug, costo: S.costo.get(x.id) ? Math.round(S.costo.get(x.id) * 100) / 100 : 0 }); }
+    aviso(`${ab.length} variantes pasaron a la compra. Complete proveedor y costos.`); pestanaProp('compra'); });
+}
+async function rebajasVer(c) {
+  const [r] = await Promise.all([S.api.rebajas(), datosProp()]); if (!$('#asub')) return;
+  $('#asub').textContent = 'Modelos con stock y sin movimiento; el precio sugerido respeta el margen mínimo';
+  const cap = r.reduce((s, x) => s + (Number(x.capital) || 0), 0), aplicables = x => x.sugerido > 0 && x.precio > 0 && x.sugerido < x.precio;
+  c.innerHTML = !r.length ? '<section class="card"><p class="vacio">No hay modelos parados por ahora.</p></section>' :
+    `<section class="card"><div class="ph"><div><b>${r.length} modelos parados</b><br><small>Capital inmovilizado: ${bs(cap)}</small></div><button class="primario" id="rapl" disabled>Aplicar marcados</button></div>
+      <ul class="lst">${r.map((x, i) => `<li><span class="rb"><input type="checkbox" class="rk" data-i="${i}" ${aplicables(x) ? '' : 'disabled'} aria-label="Marcar"><span><b>${esc(x.marca)} ${esc(x.codigo)}${x.letra ? ' [' + esc(x.letra) + ']' : ''}</b> ${esc(x.descripcion || '')}<br><small>${x.stock} pares · ${x.dias} días sin movimiento · costo ${x.costo != null ? bs(x.costo) : '—'}${x.nota ? ' · ' + esc(x.nota) : ''}</small></span></span>
+        <span class="ded"><b>${aplicables(x) ? bs(x.precio) + ' → ' + bs(x.sugerido) : bs(x.precio)}</b>${aplicables(x) ? `<small>−${Math.round(x.rebaja * 100)} %</small>` : ''}</span></li>`).join('')}</ul></section>`;
+  const ck = () => ($('#rapl').disabled = !document.querySelector('.rk:checked'));
+  c.addEventListener('change', e => { if (e.target.matches('.rk')) ck(); });
+  $('#rapl').addEventListener('click', async () => {
+    const cambios = []; document.querySelectorAll('.rk:checked').forEach(k => { const x = r[Number(k.dataset.i)]; for (const p of S.cat) if (p.marca === x.marca && p.codigo === x.codigo && p.letra === x.letra && p.precio) cambios.push({ producto_id: p.id, precio: x.sugerido }); });
+    $('#rapl').disabled = true;
+    try { const n = await S.api.cambiarPrecios(cambios, 'Rebaja por falta de movimiento'); aviso(`Rebaja aplicada: ${n} variantes con precio nuevo.`); await datosProp(true); analisisCargar(); } catch (e) { aviso(e.message, 'error'); ck(); } });
 }
 
 /* ---------- mercadería y precios (propietario) ---------- */

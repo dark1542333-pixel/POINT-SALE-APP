@@ -66,6 +66,8 @@ async function crearSupabase(cfg) {
     async cambiarPrecios(cambios, nota) { return ok(await sb.rpc('cambiar_precios', { p_cambios: cambios, p_nota: nota || null })); },
     async registrarGasto({ tipo, monto, medio, respaldo, detalle }) { return ok(await sb.rpc('registrar_egreso', { p_tipo: tipo, p_monto: monto, p_medio: medio, p_respaldo: respaldo, p_detalle: detalle || null })); },
     async gastos(desde) { return ok(await sb.from('egreso').select('id, fecha, tipo, detalle, monto, medio, respaldo, deducible, estado, motivo_anulacion').gte('fecha', desde).order('id', { ascending: false }).limit(300)); },
+    async reposicion() { return ok(await sb.rpc('analisis_reposicion')); },
+    async rebajas() { return ok(await sb.rpc('analisis_rebajas')); },
     async anularGasto(id, motivo) { ok(await sb.rpc('anular_egreso', { p_id: id, p_motivo: motivo })); },
     async marcarDeducible(id, valor) { const r = ok(await sb.from('egreso').update({ deducible: valor }).eq('id', id).select('id')); if (!r.length) throw new Error('No se pudo marcar: solo el propietario puede.'); }
   };
@@ -176,6 +178,17 @@ function crearDemo() {
       gastos.unshift({ id: ++gid, fecha: hoyBO(), tipo, detalle: (detalle || '').trim() || null, monto, medio, respaldo, deducible: null, estado: 'VIGENTE' }); return gid;
     },
     async gastos(desde) { await espera(80); return gastos.filter(g => g.fecha >= desde).map(g => ({ ...g })); },
+    async reposicion() {
+      await espera(120); const filas = cat.filter(p => p.stock <= 2 && p.precio).slice(0, 14).map((p, i) => ({ id: p.id, prio: ['A', 'A', 'B', 'C'][i % 4], marca: p.marca, descripcion: p.descripcion, codigo: p.codigo, letra: p.letra, color: p.color, talla: p.talla,
+        stock: p.stock, w: 4 + (i % 5), vel: Math.round((4 + (i % 5)) / 12.86 * 1000) / 1000, cob_sem: p.stock ? Math.round(p.stock / ((4 + (i % 5)) / 12.86) * 10) / 10 : 0, sug: 3 + (i % 4), estado: p.stock ? 'BAJO' : 'AGOTADO' }));
+      return { ventana: 90, semanas_objetivo: 6, total: filas.length, filas };
+    },
+    async rebajas() {
+      await espera(120); const seen = new Set(), out = [];
+      for (const p of cat) { const k = [p.marca, p.codigo, p.letra].join('|'); if (seen.has(k) || !p.precio || p.stock < 2) continue; seen.add(k); if (out.length < 6) { const dias = 100 + out.length * 40, costo = Math.round(p.precio * 0.45 * 100) / 100, piso = Math.ceil(costo * 1.2 / 0.97), tasa = dias >= 210 ? 0.35 : dias >= 150 ? 0.25 : 0.15, sug = Math.max(piso, Math.round(p.precio * (1 - tasa) / 5) * 5);
+        out.push({ marca: p.marca, codigo: p.codigo, letra: p.letra, descripcion: p.descripcion, stock: p.stock, dias, precio: p.precio, costo, capital: Math.round(costo * p.stock * 100) / 100, rebaja: Math.round((1 - sug / p.precio) * 10000) / 10000, sugerido: sug, piso, nota: sug === piso ? 'Limitado por el piso de margen' : '' }); } }
+      return out;
+    },
     async anularGasto(id, motivo) { await espera(100); if ((motivo || '').trim().length < 3) throw new Error('Escriba el motivo de la anulación.'); const g = gastos.find(x => x.id === id); if (g) { g.estado = 'ANULADO'; g.motivo_anulacion = motivo.trim(); } },
     async marcarDeducible(id, valor) { const g = gastos.find(x => x.id === id); if (g) g.deducible = valor; },
     async ventasHoy() { await espera(80); return mov.map(m => ({ ...m })); },
