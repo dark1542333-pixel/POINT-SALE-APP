@@ -1,5 +1,6 @@
 // Acceso a datos. Dos implementaciones con la misma forma: Supabase (real) y demostración (en memoria).
 const hoyBO = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date());   // AAAA-MM-DD
+const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const horaBO = () => new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date());
 
 export async function crearApi(cfg) { return cfg.demo ? crearDemo() : crearSupabase(cfg); }
@@ -46,7 +47,23 @@ async function crearSupabase(cfg) {
     async registrarRetiro({ tipo, monto, medio, motivo }) {
       const { data: u } = await sb.auth.getUser();
       ok(await sb.from('retiro').insert({ fecha: hoyBO(), tipo, monto, medio, motivo: motivo || null, registrado_por: u.user.id }));
-    }
+    },
+    async costos() {                                     // costo promedio y stock por variante (solo el propietario)
+      let todo = [], desde = 0;
+      for (;;) {
+        const pag = ok(await sb.rpc('costos_actuales').range(desde, desde + 999));
+        todo = todo.concat(pag); if (pag.length < 1000) return todo; desde += 1000;
+      }
+    },
+    async marcas() { return ok(await sb.from('marca').select('nombre').order('nombre')).map(m => m.nombre); },
+    async proveedores() {
+      const r = ok(await sb.from('movimiento').select('proveedor').eq('tipo', 'INGRESO').not('proveedor', 'is', null).order('id', { ascending: false }).limit(300));
+      return [...new Set(r.map(x => x.proveedor))];
+    },
+    async comprar({ proveedor, respaldo, nroDoc, medio, lineas }) {
+      return ok(await sb.rpc('registrar_compra', { p_proveedor: proveedor, p_respaldo: respaldo, p_nro_doc: nroDoc || null, p_medio: medio, p_lineas: lineas }));
+    },
+    async cambiarPrecios(cambios, nota) { return ok(await sb.rpc('cambiar_precios', { p_cambios: cambios, p_nota: nota || null })); }
   };
 }
 
@@ -115,6 +132,37 @@ function crearDemo() {
         retiros_mes: { retiros: 1500, aportes: 0 }, ultimos_retiros: [{ fecha: hoy, tipo: 'Retiro', monto: 1500, medio: 'Efectivo', motivo: 'Uso personal' }] };
     },
     async registrarRetiro({ monto }) { await espera(150); if (!(monto > 0)) throw new Error('Anote un monto mayor a cero.'); },
+    async costos() { await espera(80); return cat.map(p => ({ producto_id: p.id, stock: p.stock, costo: p.precio ? Math.round(p.precio * 0.45 * 100) / 100 : null })); },   // costos de ejemplo
+    async marcas() { return [...new Set(cat.map(p => p.marca))].sort(); },
+    async proveedores() { return ['Calzados Sur', 'Taller Ana']; },
+    async comprar({ proveedor, respaldo, nroDoc, medio, lineas }) {
+      await espera(250);
+      if ((proveedor || '').trim().length < 2) throw new Error('Anote el proveedor.');
+      if (!['Factura', 'Sin factura (retención)', 'Nota taller propio', 'Recibo'].includes(respaldo)) throw new Error('Elija el respaldo de la compra.');
+      if (!medio) throw new Error('Elija cómo se paga la compra.');
+      if (respaldo === 'Factura' && !(nroDoc || '').trim()) throw new Error('Anote el número de factura.');
+      if (!lineas.length) throw new Error('No hay productos en la compra.');
+      let total = 0, pares = 0, nuevos = 0;
+      for (const l of lineas) {
+        if (!(l.cantidad >= 1 && l.cantidad <= 1000)) throw new Error('La cantidad debe estar entre 1 y 1000.');
+        if (!(l.costo > 0)) throw new Error('Falta el costo de una línea.');
+      }
+      for (const l of lineas) {
+        let p;
+        if (l.nuevo) {
+          const n = l.nuevo; if (!n.marca || !n.codigo || !n.color || !(n.talla > 0)) throw new Error('Producto nuevo incompleto: marca, código, color y talla son obligatorios.');
+          p = cat.find(x => norm(x.marca) === norm(n.marca) && norm(x.codigo) === norm(n.codigo) && norm(x.letra) === norm(n.letra || '') && norm(x.color) === norm(n.color) && x.talla === Number(n.talla));
+          if (!p) { p = { id: ++id, marca: n.marca.trim(), codigo: n.codigo.trim(), letra: (n.letra || '').trim(), descripcion: (n.descripcion || '').trim(), color: n.color.trim(), talla: Number(n.talla), precio: n.precio || null, stock: 0 }; cat.push(p); nuevos++; }
+        } else { p = cat.find(x => x.id === l.producto_id); if (!p) throw new Error('Producto no encontrado: ' + l.producto_id); }
+        p.stock += l.cantidad; total += l.cantidad * l.costo; pares += l.cantidad;
+      }
+      return { numeros: [], total: Math.round(total * 100) / 100, pares, productos_nuevos: nuevos };
+    },
+    async cambiarPrecios(cambios) {
+      await espera(150); let n = 0;
+      for (const c of cambios) { if (!(c.precio > 0)) throw new Error('El precio debe ser mayor a cero.'); const p = cat.find(x => x.id === c.producto_id); if (p && p.precio !== c.precio) { p.precio = c.precio; n++; } }
+      return n;
+    },
     async ventasHoy() { await espera(80); return mov.map(m => ({ ...m })); },
     async anular(numero, motivo) {
       if ((motivo || '').trim().length < 3) throw new Error('Escriba el motivo de la anulación.');

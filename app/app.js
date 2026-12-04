@@ -49,14 +49,31 @@ async function entrar() {
 async function propietario() {
   pantalla(`<header class="top"><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1f3a34"/><path d="M7 21c0-3 1-6 3-6 1.4 0 1.8 1.4 3.6 1.4 2.5 0 3.9-1.6 6.1-1.6 2 0 4.3 1.9 4.3 4.4v1.9c0 .8-.5 1.3-1.3 1.3H8.3c-.8 0-1.3-.5-1.3-1.3z" fill="#f6f4ef"/></svg><span>Evertoons</span></div>
     <div class="quien"><span>${esc(S.perfil.nombre)}</span><button class="link" id="salir">Salir</button></div></header>
-    <main class="panel"><div class="ph"><div><h1>Panel</h1><p class="sub" id="pfecha"></p></div><button class="sec" id="pref">Actualizar</button></div><div id="pc"><p class="vacio">Cargando…</p></div></main>
+    <nav class="tabs" id="ptabs"><button data-t="panel" class="on">Panel</button><button data-t="compra">Mercadería</button><button data-t="precios">Precios</button></nav>
+    <main><div id="pv"></div></main>
+    <dialog id="dlgp"><form method="dialog"><h2 id="pgt">Precio</h2><p class="et" id="pgs"></p>
+      <div class="et">Colores</div><div class="chips" id="pgc"></div>
+      <label class="campo">Nuevo precio de lista (Bs)<input id="pgp" inputmode="decimal" autocomplete="off"></label><p id="pgv" class="et"></p>
+      <label class="campo">Motivo (opcional)<input id="pgn" autocomplete="off" placeholder="Ej.: temporada, nuevo costo"></label><p class="error" id="pge" role="alert"></p>
+      <div class="fila"><button value="no" class="sec" formnovalidate>Volver</button><button value="si" class="primario" id="pgok">Guardar precio</button></div></form></dialog>
+    <dialog id="dlgn"><form method="dialog"><h2>Producto nuevo</h2><p class="et">Se crea al guardar la compra. Una línea por talla.</p>
+      <label class="campo">Marca<input id="nmarca" list="lmarcas" autocomplete="off"></label><datalist id="lmarcas"></datalist>
+      <label class="campo">Código<input id="ncod" autocomplete="off"></label>
+      <label class="campo">Letra (opcional)<input id="nlet" autocomplete="off" maxlength="3"></label>
+      <label class="campo">Descripción<input id="ndes" autocomplete="off"></label>
+      <label class="campo">Color<input id="ncol" autocomplete="off"></label>
+      <label class="campo">Tallas y cantidades<input id="ntal" autocomplete="off" placeholder="34:2, 35:3, 36:1"></label>
+      <label class="campo">Costo por par (Bs, como lo paga)<input id="ncos" inputmode="decimal" autocomplete="off"></label>
+      <label class="campo">Precio de lista (Bs, opcional)<input id="npre" inputmode="decimal" autocomplete="off"></label><p class="error" id="nerr" role="alert"></p>
+      <div class="fila"><button value="no" class="sec" formnovalidate>Volver</button><button value="si" class="primario" id="nok">Agregar a la compra</button></div></form></dialog>
     <dialog id="dlgr"><form method="dialog"><h2>Retiro o aporte</h2>
       <div class="chips" id="rtipo"><button type="button" class="chip on" data-v="Retiro">Retiro</button><button type="button" class="chip" data-v="Aporte">Aporte</button></div>
       <label class="campo">Monto (Bs)<input id="rmonto" inputmode="decimal" required></label>
       <div class="chips" id="rmedio"><button type="button" class="chip on" data-v="Efectivo">Efectivo</button><button type="button" class="chip" data-v="Banco">Banco</button></div>
       <label class="campo">Motivo (opcional)<input id="rmot" autocomplete="off"></label><p class="error" id="rerr" role="alert"></p>
       <div class="fila"><button value="no" class="sec" formnovalidate>Volver</button><button value="si" class="primario" id="rsi">Guardar</button></div></form></dialog>`);
-  $('#salir').addEventListener('click', salir); $('#pref').addEventListener('click', panelCargar);
+  $('#salir').addEventListener('click', salir);
+  $('#ptabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) pestanaProp(b.dataset.t); });
   for (const id of ['rtipo', 'rmedio']) $('#' + id).addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; document.querySelectorAll('#' + id + ' .chip').forEach(c => c.classList.toggle('on', c === b)); });
   const dlg = $('#dlgr');
   dlg.addEventListener('close', async () => {
@@ -66,8 +83,162 @@ async function propietario() {
     catch (e) { aviso(e.message, 'error'); }
     panelCargar();
   });
-  panelCargar();
+  pestanaProp('panel');
 }
+function pestanaProp(t) {
+  document.querySelectorAll('#ptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  const v = $('#pv');
+  if (t === 'panel') {
+    v.innerHTML = '<div class="panel"><div class="ph"><div><h1>Panel</h1><p class="sub" id="pfecha"></p></div><button class="sec" id="pref">Actualizar</button></div><div id="pc"><p class="vacio">Cargando…</p></div></div>';
+    $('#pref').addEventListener('click', panelCargar); panelCargar();
+  } else if (t === 'compra') compraVista(); else preciosVista();
+}
+/* ---------- mercadería y precios (propietario) ---------- */
+const RESPALDOS = ['Factura', 'Sin factura (retención)', 'Nota taller propio', 'Recibo'];
+const IVA = 0.13;                                           // referencia para avisos; el costeo usa el parámetro de la base
+const num = v => parseFloat(String(v ?? '').replace(',', '.')) || 0;
+const C = { prov: '', resp: 'Factura', doc: '', medio: 'Efectivo', lineas: [], enviando: false };
+async function datosProp(forzar) {
+  if (S.propListo && !forzar) return;
+  const [cat, medios, costos, marcas, provs] = await Promise.all([S.api.catalogo(), S.api.medios(), S.api.costos(), S.api.marcas(), S.api.proveedores()]);
+  S.cat = cat; S.medios = [...medios.filter(m => m !== 'Crédito'), 'Crédito']; S.costo = new Map(costos.map(c => [c.producto_id, c.costo])); S.marcas = marcas; S.provs = provs; S.propListo = true;
+}
+const nomLin = l => l.nuevo ? `${l.nuevo.marca} ${l.nuevo.codigo}${l.nuevo.letra ? ' [' + l.nuevo.letra + ']' : ''} ${l.nuevo.color} T${l.nuevo.talla}` : nombre(prod(l.id));
+
+async function compraVista() {
+  const v = $('#pv'); v.innerHTML = '<p class="vacio">Cargando…</p>';
+  try { await datosProp(); } catch (e) { return (v.innerHTML = `<p class="error">${esc(e.message)}</p>`); }
+  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Ingreso de mercadería</h1><p class="sub">Anote lo que compró y lo que pagó por cada par.</p></div></div>
+    <div class="vender">
+      <section class="card"><h2>Productos</h2><input id="cq" type="search" placeholder="Código, modelo, color o talla  (ej. 4182 negro 37)" autocomplete="off" aria-label="Buscar producto"><div id="cres" class="res"></div>
+        <p class="et" style="margin:12px 0 6px">¿Es un modelo que nunca tuvo?</p><button class="sec" id="cnuevo">+ Producto nuevo</button></section>
+      <section class="card der"><h2>Esta compra</h2><div id="clin" class="res"></div>
+        <label class="campo">Proveedor<input id="cprov" list="lprovs" autocomplete="off" value="${esc(C.prov)}"></label><datalist id="lprovs">${S.provs.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+        <div class="campo"><span class="et">Respaldo</span><div class="chips" id="cresp">${RESPALDOS.map(r => `<button type="button" class="chip ${r === C.resp ? 'on' : ''}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
+        <label class="campo" id="cdocw">Número de factura<input id="cdoc" autocomplete="off" value="${esc(C.doc)}"></label>
+        <div class="campo"><span class="et">Forma de pago</span><div class="chips" id="cmed">${S.medios.map(m => `<button type="button" class="chip ${m === C.medio ? 'on' : ''}" data-v="${esc(m)}">${esc(m)}</button>`).join('')}</div></div>
+        <div class="barra"><div class="resumen"><div><span>Pares</span><b id="cpares">0</b></div><div class="total"><span>Total</span><b id="ctot">Bs 0</b></div></div>
+          <p class="falta" id="cfalta"></p><button class="primario grande" id="creg" disabled>Registrar compra</button></div></section></div></div>`;
+  $('#cq').addEventListener('input', compraBuscar);
+  $('#cres').addEventListener('click', e => { const b = e.target.closest('button[data-id]'); if (!b) return; const id = Number(b.dataset.id);
+    const ya = C.lineas.find(l => l.id === id); if (ya) ya.cantidad++; else C.lineas.push({ id, cantidad: 1, costo: S.costo.get(id) ? Math.round(S.costo.get(id) * 100) / 100 : 0 }); compraLineas(); });
+  $('#clin').addEventListener('click', e => { const b = e.target.closest('.quitar'); if (b) { C.lineas.splice(Number(b.closest('[data-i]').dataset.i), 1); compraLineas(); } });
+  $('#clin').addEventListener('input', e => { const f = e.target.closest('[data-i]'); if (!f) return; const l = C.lineas[Number(f.dataset.i)]; if (e.target.matches('.cn')) l.cantidad = Math.floor(num(e.target.value)); else l.costo = num(e.target.value); compraTotales(); });
+  $('#cprov').addEventListener('input', e => { C.prov = e.target.value; compraTotales(); });
+  $('#cdoc').addEventListener('input', e => { C.doc = e.target.value; compraTotales(); });
+  for (const [id, k] of [['cresp', 'resp'], ['cmed', 'medio']]) $('#' + id).addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; C[k] = b.dataset.v; document.querySelectorAll('#' + id + ' .chip').forEach(c => c.classList.toggle('on', c === b)); compraTotales(); });
+  $('#cnuevo').addEventListener('click', () => { for (const id of ['nmarca', 'ncod', 'nlet', 'ndes', 'ncol', 'ntal', 'ncos', 'npre']) $('#' + id).value = ''; $('#nerr').textContent = ''; $('#lmarcas').innerHTML = S.marcas.map(m => `<option value="${esc(m)}">`).join(''); $('#dlgn').showModal(); });
+  $('#nok').addEventListener('click', e => { e.preventDefault(); nuevoProducto(); });
+  $('#creg').addEventListener('click', compraRegistrar);
+  compraBuscar(); compraLineas();
+}
+function compraBuscar() {
+  const q = norm($('#cq').value).split(/\s+/).filter(Boolean);
+  if (!q.length) return ($('#cres').innerHTML = '<p class="vacio">Escriba parte del código, el modelo, el color o la talla.</p>');
+  let lista = S.cat.filter(p => { const txt = norm(`${p.marca} ${p.codigo} ${p.letra} ${p.descripcion} ${p.color}`); return q.every(t => txt.includes(t) || String(p.talla) === t); });
+  const total = lista.length; lista = lista.sort((a, b) => String(a.codigo).localeCompare(String(b.codigo), 'es', { numeric: true }) || a.talla - b.talla).slice(0, 30);
+  $('#cres').innerHTML = !lista.length ? '<p class="vacio">No hay productos así. Si es nuevo, use “Producto nuevo”.</p>' :
+    lista.map(p => { const c = S.costo.get(p.id); return `<div class="prod"><div class="pi"><b>${esc(p.marca)} ${esc(p.codigo)}${p.letra ? ' [' + esc(p.letra) + ']' : ''}</b><span>${esc(p.descripcion)} · ${esc(p.color)} · <b>T${esc(p.talla)}</b></span></div>
+      <div class="pp"><b>${p.stock} ${p.stock === 1 ? 'par' : 'pares'}</b><span class="stk">${c ? 'costo ' + bs(c) : 'sin costo'}</span></div><div class="pa"><button class="mas" data-id="${p.id}" aria-label="Agregar a la compra">+</button></div></div>`; }).join('') +
+    (total > lista.length ? `<p class="vacio">Hay ${total - lista.length} más: afine la búsqueda.</p>` : '');
+}
+function compraLineas() {
+  $('#clin').innerHTML = !C.lineas.length ? '<p class="vacio">Todavía no agregó productos. Búsquelos a la izquierda y toque +</p>' :
+    C.lineas.map((l, i) => `<div class="lin lc" data-i="${i}"><div class="ln"><b>${esc(nomLin(l))}</b><span>${l.nuevo ? 'Producto nuevo' : 'En almacén: ' + prod(l.id).stock}</span></div>
+      <label class="mini"><span>Pares</span><input class="cn" inputmode="numeric" value="${l.cantidad}" aria-label="Cantidad"></label>
+      <label class="mini"><span>Costo c/u</span><input class="cc pr" inputmode="decimal" value="${l.costo || ''}" aria-label="Costo por par"></label><button class="quitar" aria-label="Quitar">×</button></div>`).join('');
+  compraTotales();
+}
+function compraTotales() {
+  const pares = C.lineas.reduce((s, l) => s + (l.cantidad > 0 ? l.cantidad : 0), 0), total = C.lineas.reduce((s, l) => s + (l.cantidad > 0 ? l.cantidad : 0) * (l.costo > 0 ? l.costo : 0), 0);
+  $('#cpares').textContent = pares; $('#ctot').textContent = bs(total);
+  $('#cdocw').hidden = C.resp !== 'Factura';
+  const falta = !C.lineas.length ? 'Agregue al menos un producto.' : C.lineas.some(l => !(l.cantidad >= 1 && l.cantidad <= 1000)) ? 'Revise las cantidades (1 a 1000).' : C.lineas.some(l => !(l.costo > 0)) ? 'Falta el costo de algún producto.' :
+    C.prov.trim().length < 2 ? 'Anote el proveedor.' : C.resp === 'Factura' && !C.doc.trim() ? 'Anote el número de factura.' : '';
+  $('#cfalta').textContent = falta || (C.resp === 'Factura' ? 'Con factura, el sistema descuenta el IVA al calcular el costo.' : '');
+  $('#creg').disabled = !!falta || C.enviando;
+}
+function nuevoProducto() {
+  const marca = $('#nmarca').value.trim(), cod = $('#ncod').value.trim(), col = $('#ncol').value.trim(), costo = num($('#ncos').value), precio = num($('#npre').value);
+  const err = m => ($('#nerr').textContent = m);
+  if (marca.length < 2 || !cod || !col) return err('Marca, código y color son obligatorios.');
+  const tallas = []; for (const t of $('#ntal').value.split(/[,;]+/).map(x => x.trim()).filter(Boolean)) {
+    const [a, b] = t.split(/[:x*]/); const talla = num(a), cant = b === undefined ? 1 : Math.floor(num(b));
+    if (!(talla >= 15 && talla <= 50) || !(cant >= 1 && cant <= 1000)) return err(`No entiendo “${t}”. Use talla:cantidad, por ejemplo 36:2, 37:3.`);
+    tallas.push({ talla, cant });
+  }
+  if (!tallas.length) return err('Anote las tallas, por ejemplo 36:2, 37:3.');
+  if (!(costo > 0)) return err('Anote el costo por par.');
+  for (const t of tallas) {
+    const nuevo = { marca, codigo: cod, letra: $('#nlet').value.trim(), descripcion: $('#ndes').value.trim(), color: col, talla: t.talla, precio: precio > 0 ? precio : null };
+    const ya = C.lineas.find(l => l.nuevo && norm(nomLin(l)) === norm(nomLin({ nuevo })));
+    if (ya) { ya.cantidad += t.cant; } else C.lineas.push({ nuevo, cantidad: t.cant, costo });
+  }
+  $('#dlgn').close(); compraLineas();
+}
+async function compraRegistrar() {
+  if (C.enviando) return; C.enviando = true; $('#creg').disabled = true;
+  try {
+    const lineas = C.lineas.map(l => l.nuevo ? { nuevo: l.nuevo, cantidad: l.cantidad, costo: l.costo } : { producto_id: l.id, cantidad: l.cantidad, costo: l.costo });
+    const r = await S.api.comprar({ proveedor: C.prov.trim(), respaldo: C.resp, nroDoc: C.resp === 'Factura' ? C.doc.trim() : '', medio: C.medio, lineas });
+    aviso(`Compra registrada: ${r.pares} pares, ${bs(r.total)}${r.productos_nuevos ? ' · ' + r.productos_nuevos + ' productos nuevos' : ''}.`);
+    Object.assign(C, { doc: '', lineas: [] }); C.enviando = false; await datosProp(true); if ($('#ptabs .on')?.dataset.t === 'compra') compraVista();
+  } catch (e) { C.enviando = false; aviso(e.message, 'error'); compraTotales(); }
+}
+
+/* precios: se cambian por modelo (todas las tallas) y, si se quiere, solo por color */
+async function preciosVista() {
+  const v = $('#pv'); v.innerHTML = '<p class="vacio">Cargando…</p>';
+  try { await datosProp(); } catch (e) { return (v.innerHTML = `<p class="error">${esc(e.message)}</p>`); }
+  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Precios</h1><p class="sub">Los cambios valen para las ventas nuevas; las ya hechas no cambian.</p></div></div>
+    <section class="card"><input id="pq" type="search" placeholder="Código, modelo o marca  (ej. 4182 o Vizzano)" autocomplete="off" aria-label="Buscar modelo"><div id="pres" class="res"></div></section></div>`;
+  $('#pq').addEventListener('input', preciosLista);
+  $('#pres').addEventListener('click', e => { const b = e.target.closest('button[data-k]'); if (b) precioAbrir(b.dataset.k); });
+  const d = $('#dlgp'); d.onclose = null;
+  $('#pgc').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; b.classList.toggle('on'); precioCalc(); };
+  $('#pgp').oninput = precioCalc;
+  $('#pgok').onclick = e => { e.preventDefault(); precioGuardar(); };
+  preciosLista();
+}
+const modelos = () => { const m = new Map(); for (const p of S.cat) { const k = [p.marca, p.codigo, p.letra].join('|'); if (!m.has(k)) m.set(k, { k, marca: p.marca, codigo: p.codigo, letra: p.letra, descripcion: p.descripcion, vars: [] }); m.get(k).vars.push(p); } return [...m.values()]; };
+function rangoPrecio(vars) { const ps = vars.map(p => p.precio).filter(Boolean); if (!ps.length) return '<b class="neg">sin precio</b>'; const a = Math.min(...ps), b = Math.max(...ps); return `<b>${a === b ? bs(a) : bs(a) + ' – ' + bs(b)}</b>`; }
+function preciosLista() {
+  const q = norm($('#pq').value).split(/\s+/).filter(Boolean);
+  let lista = modelos().filter(m => { const t = norm(`${m.marca} ${m.codigo} ${m.letra} ${m.descripcion}`); return q.every(x => t.includes(x)); });
+  const total = lista.length;
+  lista.sort((a, b) => (b.vars.some(p => !p.precio) - a.vars.some(p => !p.precio)) || String(a.codigo).localeCompare(String(b.codigo), 'es', { numeric: true }));
+  lista = lista.slice(0, 40);
+  $('#pres').innerHTML = !lista.length ? '<p class="vacio">No hay modelos con esa búsqueda.</p>' : lista.map(m => { const st = m.vars.reduce((s, p) => s + p.stock, 0), sin = m.vars.filter(p => !p.precio).length;
+    return `<div class="prod"><div class="pi"><b>${esc(m.marca)} ${esc(m.codigo)}${m.letra ? ' [' + esc(m.letra) + ']' : ''}</b><span>${esc(m.descripcion)} · ${m.vars.length} variantes · ${st} pares${sin ? ' · <b class="neg">' + sin + ' sin precio</b>' : ''}</span></div>
+      <div class="pp">${rangoPrecio(m.vars)}</div><div class="pa"><button class="sec" data-k="${esc(m.k)}">Cambiar</button></div></div>`; }).join('') + (total > lista.length ? `<p class="vacio">Hay ${total - lista.length} más: afine la búsqueda.</p>` : '');
+}
+function precioAbrir(k) {
+  const m = modelos().find(x => x.k === k); if (!m) return; S.pm = m;
+  const colores = [...new Set(m.vars.map(p => p.color))].sort();
+  $('#pgt').textContent = `${m.marca} ${m.codigo}${m.letra ? ' [' + m.letra + ']' : ''}`; $('#pgs').textContent = m.descripcion;
+  $('#pgc').innerHTML = colores.map(c => { const ps = m.vars.filter(p => p.color === c); return `<button type="button" class="chip on" data-c="${esc(c)}">${esc(c)} <small>${rangoPrecio(ps).replace(/<[^>]+>/g, '')}</small></button>`; }).join('');
+  const ps = m.vars.map(p => p.precio).filter(Boolean); $('#pgp').value = ps.length ? String(Math.max(...ps)) : ''; $('#pgn').value = ''; $('#pge').textContent = ''; precioCalc(); $('#dlgp').showModal();
+}
+const preciosSel = () => { const cs = [...document.querySelectorAll('#pgc .chip.on')].map(b => b.dataset.c); return S.pm.vars.filter(p => cs.includes(p.color)); };
+function precioCalc() {
+  const sel = preciosSel(), pr = num($('#pgp').value), costos = sel.map(p => S.costo.get(p.id)).filter(Boolean);
+  let t = `${sel.length} variantes seleccionadas.`;
+  if (pr > 0 && costos.length) { const c = costos.reduce((a, b) => a + b, 0) / costos.length, neto = pr * (1 - IVA), g = neto - c;
+    t += ` Costo promedio ${bs(c)} · ganancia por par ${bs(g)} (${Math.round(g / neto * 100)}% del precio sin IVA).${g < 0 ? ' ¡Ojo: queda por debajo del costo!' : ''}`; }
+  else if (pr > 0) t += ' No hay costo registrado para comparar.';
+  $('#pgv').textContent = t; $('#pgok').disabled = !sel.length || !(pr > 0);
+}
+async function precioGuardar() {
+  const sel = preciosSel(), pr = Math.round(num($('#pgp').value) * 100) / 100;
+  if (!sel.length || !(pr > 0)) return;
+  $('#pgok').disabled = true;
+  try {
+    const n = await S.api.cambiarPrecios(sel.map(p => ({ producto_id: p.id, precio: pr })), $('#pgn').value.trim());
+    $('#dlgp').close(); aviso(n ? `Precio actualizado en ${n} ${n === 1 ? 'variante' : 'variantes'}.` : 'Ya tenían ese precio: no hubo cambios.');
+    await datosProp(true); if ($('#pq')) preciosLista();
+  } catch (e) { $('#pge').textContent = e.message; $('#pgok').disabled = false; }
+}
+
 const pn = n => { const v = Number(n || 0); return `<span class="${v < 0 ? 'neg' : ''}">${bs(v)}</span>`; };
 async function panelCargar() {
   const c = $('#pc'); $('#pref').disabled = true;
