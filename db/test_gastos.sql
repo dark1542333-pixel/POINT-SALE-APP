@@ -1,0 +1,45 @@
+-- Prueba de gastos. Uso: createdb prueba7 && psql prueba7 -v ON_ERROR_STOP=1 -f db/test_gastos.sql
+-- Debe terminar con: ALL OK gastos v1
+create schema auth;
+create table auth.users (id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+do $$ begin if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if; end $$;
+\i db/schema.sql
+\i db/costos.sql
+\i db/facturacion.sql
+\i db/asientos.sql
+\i db/panel.sql
+\i db/gastos.sql
+grant usage on schema public, auth to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage on all sequences in schema public to authenticated;
+grant execute on function auth.uid() to authenticated;
+insert into auth.users values ('00000000-0000-0000-0000-000000000001'), ('00000000-0000-0000-0000-000000000002');
+insert into perfil values ('00000000-0000-0000-0000-000000000001', 'Propietario', 'propietario', true),
+                          ('00000000-0000-0000-0000-000000000002', 'Encargado', 'encargado', true);
+do $$
+declare id1 bigint; falla boolean; r jsonb; d text;
+begin
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', false);
+  set local role authenticated;
+  id1 := registrar_egreso('Luz', 85.5, 'Efectivo', 'Factura');
+  perform registrar_egreso('Compra menor', 20, 'Caja chica', 'Sin respaldo', 'Bolsas');
+  perform registrar_egreso('Comisión bancaria', 12, 'Banco', 'Recibo');
+  assert (select count(*) from egreso where fecha = (now() at time zone 'America/La_Paz')::date) = 3, 'tres gastos hoy';
+  falla := false; begin perform registrar_egreso('Viaje', 10, 'Efectivo', 'Recibo'); exception when others then falla := true; end; assert falla, 'tipo inválido';
+  falla := false; begin perform registrar_egreso('Luz', 0, 'Efectivo', 'Recibo'); exception when others then falla := true; end; assert falla, 'monto cero';
+  falla := false; begin perform registrar_egreso('Luz', 5, 'QR', 'Recibo'); exception when others then falla := true; end; assert falla, 'medio inválido';
+  falla := false; begin perform registrar_egreso('Comisión bancaria', 5, 'Efectivo', 'Recibo'); exception when others then falla := true; end; assert falla, 'comisión en efectivo';
+  falla := false; begin perform registrar_egreso('Otro gasto', 5, 'Efectivo', 'Recibo', ''); exception when others then falla := true; end; assert falla, 'otro sin detalle';
+  falla := false; begin perform registrar_egreso('Luz', 5, 'Efectivo', 'Nada'); exception when others then falla := true; end; assert falla, 'respaldo inválido';
+  falla := false; begin insert into egreso (fecha, tipo, monto, medio, respaldo, registrado_por) values (current_date, 'Luz', 5, 'Efectivo', 'Recibo', auth.uid()); exception when others then falla := true; end; assert falla, 'insert directo cerrado';
+  update egreso set deducible = 'Sí' where id = id1; assert (select deducible from egreso where id = id1) is null, 'encargado no marca deducible';
+  -- propietario: no registra gastos, sí marca deducible, y los asientos cuadran
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', false);
+  falla := false; begin perform registrar_egreso('Luz', 5, 'Efectivo', 'Recibo'); exception when others then falla := true; end; assert falla, 'propietario no registra gastos';
+  update egreso set deducible = 'Sí' where id = id1; assert (select deducible from egreso where id = id1) = 'Sí', 'propietario marca deducible';
+  r := generar_asientos(); assert (r ->> 'creados')::int = 3, 'asientos de gastos: ' || r::text;
+  assert (select coalesce(sum(debe), 0) = coalesce(sum(haber), 0) and sum(debe) = 117.5 from diario_linea), 'diario cuadra 117.50';
+  reset role;
+  raise notice 'ALL OK gastos v1';
+end $$;

@@ -49,7 +49,7 @@ async function entrar() {
 async function propietario() {
   pantalla(`<header class="top"><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1f3a34"/><path d="M7 21c0-3 1-6 3-6 1.4 0 1.8 1.4 3.6 1.4 2.5 0 3.9-1.6 6.1-1.6 2 0 4.3 1.9 4.3 4.4v1.9c0 .8-.5 1.3-1.3 1.3H8.3c-.8 0-1.3-.5-1.3-1.3z" fill="#f6f4ef"/></svg><span>Evertoons</span></div>
     <div class="quien"><span>${esc(S.perfil.nombre)}</span><button class="link" id="salir">Salir</button></div></header>
-    <nav class="tabs" id="ptabs"><button data-t="panel" class="on">Panel</button><button data-t="compra">Mercadería</button><button data-t="precios">Precios</button></nav>
+    <nav class="tabs" id="ptabs"><button data-t="panel" class="on">Panel</button><button data-t="compra">Mercadería</button><button data-t="precios">Precios</button><button data-t="gastos">Gastos</button></nav>
     <main><div id="pv"></div></main>
     <dialog id="dlgp"><form method="dialog"><h2 id="pgt">Precio</h2><p class="et" id="pgs"></p>
       <div class="et">Colores</div><div class="chips" id="pgc"></div>
@@ -91,8 +91,61 @@ function pestanaProp(t) {
   if (t === 'panel') {
     v.innerHTML = '<div class="panel"><div class="ph"><div><h1>Panel</h1><p class="sub" id="pfecha"></p></div><button class="sec" id="pref">Actualizar</button></div><div id="pc"><p class="vacio">Cargando…</p></div></div>';
     $('#pref').addEventListener('click', panelCargar); panelCargar();
-  } else if (t === 'compra') compraVista(); else preciosVista();
+  } else if (t === 'compra') compraVista(); else if (t === 'gastos') gastosProp(); else preciosVista();
 }
+/* ---------- gastos ---------- */
+const TIPOS_GASTO = ['Alquiler', 'Sueldo vendedora', 'Luz', 'Agua', 'Teléfono e Internet', 'Compra menor', 'Comisión bancaria', 'Otro gasto'];
+const MEDIOS_GASTO = ['Efectivo', 'Caja chica', 'Banco'], RESP_GASTO = ['Factura', 'Recibo', 'Sin respaldo'];
+const G = { tipo: '', medio: 'Efectivo', resp: 'Recibo', enviando: false };
+const chipsG = (id, arr, sel) => `<div class="chips" id="${id}">${arr.map(x => `<button type="button" class="chip ${x === sel ? 'on' : ''}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+const filaGasto = g => `<li><span>${esc(g.tipo)}${g.detalle ? ' · ' + esc(g.detalle) : ''} <small>${esc(g.medio)} · ${esc(g.respaldo)}${g.fecha ? ' · ' + esc(g.fecha) : ''}</small></span><b>${bs(g.monto)}</b></li>`;
+async function gastoVista() {
+  const v = $('#gastov');
+  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Gastos</h1><p class="sub">Anote cada gasto del local cuando lo paga.</p></div></div>
+    <section class="card"><div class="campo"><span class="et">Tipo de gasto</span>${chipsG('gtipo', TIPOS_GASTO, G.tipo)}</div>
+      <label class="campo">Monto (Bs)<input id="gmonto" inputmode="decimal" autocomplete="off"></label>
+      <div class="campo"><span class="et">De dónde salió el dinero</span>${chipsG('gmedio', MEDIOS_GASTO, G.medio)}</div>
+      <div class="campo"><span class="et">Respaldo</span>${chipsG('gresp', RESP_GASTO, G.resp)}</div>
+      <label class="campo">Detalle <span id="gdreq"></span><input id="gdet" autocomplete="off" placeholder="Ej.: bolsas, cinta, pasaje"></label>
+      <p class="falta" id="gfalta"></p><button class="primario grande" id="greg" disabled>Registrar gasto</button></section>
+    <section class="card"><h2>Gastos de hoy <span id="gtot"></span></h2><ul class="lst" id="glista"><li class="vacio">Cargando…</li></ul></section></div>`;
+  for (const [id, k] of [['gtipo', 'tipo'], ['gmedio', 'medio'], ['gresp', 'resp']]) $('#' + id).addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; G[k] = b.dataset.v;
+    if (k === 'tipo' && G.tipo === 'Comisión bancaria') { G.medio = 'Banco'; document.querySelectorAll('#gmedio .chip').forEach(c => c.classList.toggle('on', c.dataset.v === 'Banco')); }
+    document.querySelectorAll('#' + id + ' .chip').forEach(c => c.classList.toggle('on', c === b)); gastoCheck(); });
+  $('#gmonto').addEventListener('input', gastoCheck); $('#gdet').addEventListener('input', gastoCheck);
+  $('#greg').addEventListener('click', gastoRegistrar);
+  gastoCheck(); gastoLista();
+}
+function gastoCheck() {
+  const m = num($('#gmonto').value), det = $('#gdet').value.trim(), pide = ['Otro gasto', 'Compra menor'].includes(G.tipo);
+  $('#gdreq').textContent = pide ? '(obligatorio)' : '(opcional)';
+  const falta = !G.tipo ? 'Elija el tipo de gasto.' : !(m > 0) ? 'Anote el monto.' : G.tipo === 'Comisión bancaria' && G.medio !== 'Banco' ? 'La comisión bancaria sale del banco.' : pide && det.length < 3 ? 'Escriba en qué se gastó.' : '';
+  $('#gfalta').textContent = falta; $('#greg').disabled = !!falta || G.enviando;
+}
+async function gastoLista() {
+  let l; try { l = await S.api.gastos(S.api.hoy()); } catch (e) { return ($('#glista').innerHTML = `<li class="error">${esc(e.message)}</li>`); }
+  if (!$('#glista')) return;
+  $('#gtot').textContent = l.length ? '· ' + bs(l.reduce((a, g) => a + Number(g.monto), 0)) : '';
+  $('#glista').innerHTML = l.length ? l.map(filaGasto).join('') : '<li class="vacio">Todavía no hay gastos hoy</li>';
+}
+async function gastoRegistrar() {
+  if (G.enviando) return; G.enviando = true; $('#greg').disabled = true;
+  try { await S.api.registrarGasto({ tipo: G.tipo, monto: num($('#gmonto').value), medio: G.medio, respaldo: G.resp, detalle: $('#gdet').value.trim() });
+    aviso(`Gasto registrado: ${G.tipo} ${bs(num($('#gmonto').value))}.`); G.tipo = ''; G.enviando = false; gastoVista(); }
+  catch (e) { G.enviando = false; aviso(e.message, 'error'); gastoCheck(); }
+}
+/* el propietario revisa los gastos del mes y marca cuáles son deducibles */
+async function gastosProp() {
+  const v = $('#pv'); v.innerHTML = '<p class="vacio">Cargando…</p>';
+  const hoy = S.api.hoy(); let l; try { l = await S.api.gastos(hoy.slice(0, 8) + '01'); } catch (e) { return (v.innerHTML = `<p class="error">${esc(e.message)}</p>`); }
+  const total = l.reduce((a, g) => a + Number(g.monto), 0), sin = l.filter(g => !g.deducible).length;
+  v.innerHTML = `<div class="panel"><div class="ph"><div><h1>Gastos del mes</h1><p class="sub">${l.length} gastos · ${bs(total)}${sin ? ' · <b>' + sin + ' sin marcar</b>' : ''}</p></div></div>
+    <section class="card"><ul class="lst gl">${l.length ? l.map(g => `<li data-id="${g.id}"><span>${esc(g.tipo)}${g.detalle ? ' · ' + esc(g.detalle) : ''} <small>${esc(g.fecha)} · ${esc(g.medio)} · ${esc(g.respaldo)}</small></span>
+      <span class="ded"><b>${bs(g.monto)}</b><select aria-label="Deducible">${['', 'Sí', 'No', 'Parcial'].map(o => `<option value="${o}" ${(g.deducible || '') === o ? 'selected' : ''}>${o || 'Deducible…'}</option>`).join('')}</select></span></li>`).join('') : '<li class="vacio">No hay gastos este mes</li>'}</ul></section></div>`;
+  v.querySelector('.gl').addEventListener('change', async e => { const li = e.target.closest('li[data-id]'); if (!li) return;
+    try { await S.api.marcarDeducible(Number(li.dataset.id), e.target.value || null); aviso('Guardado.'); } catch (err) { aviso(err.message, 'error'); } });
+}
+
 /* ---------- mercadería y precios (propietario) ---------- */
 const RESPALDOS = ['Factura', 'Sin factura (retención)', 'Nota taller propio', 'Recibo'];
 const IVA = 0.13;                                           // referencia para avisos; el costeo usa el parámetro de la base
@@ -272,7 +325,7 @@ async function salir() { await S.api.logout(); location.reload(); }
 function montar() {
   pantalla(`<header class="top"><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1f3a34"/><path d="M7 21c0-3 1-6 3-6 1.4 0 1.8 1.4 3.6 1.4 2.5 0 3.9-1.6 6.1-1.6 2 0 4.3 1.9 4.3 4.4v1.9c0 .8-.5 1.3-1.3 1.3H8.3c-.8 0-1.3-.5-1.3-1.3z" fill="#f6f4ef"/></svg><span>Evertoons</span></div>
       <div class="quien"><span>${esc(S.perfil.nombre)}</span><button class="link" id="salir">Salir</button></div></header>
-    <nav class="tabs" role="tablist"><button data-tab="vender" class="on" role="tab">Vender</button><button data-tab="hoy" role="tab">Hoy</button></nav>
+    <nav class="tabs" role="tablist"><button data-tab="vender" class="on" role="tab">Vender</button><button data-tab="hoy" role="tab">Hoy</button><button data-tab="gasto" role="tab">Gastos</button></nav>
     <main>
      <section id="vender" class="vista vender">
       <div class="col izq"><input id="q" type="search" placeholder="Código, modelo, color o talla  (ej. 4182 negro 37)" autocomplete="off" aria-label="Buscar producto"><div id="res" class="res"></div></div>
@@ -289,6 +342,7 @@ function montar() {
         <p class="falta" id="falta"></p><button class="primario grande" id="reg" disabled>Registrar venta</button></div></div></div>
      </section>
      <section id="hoyv" class="vista" hidden><div id="hoylista"></div></section>
+     <section id="gastov" class="vista" hidden></section>
     </main>
     <dialog id="dlg"><form method="dialog"><h2>Anular venta</h2><p id="dlgt"></p><label class="campo">Motivo<input id="mot" autocomplete="off" required></label><p class="error" id="dlge" role="alert"></p>
       <div class="fila"><button value="no" class="sec" formnovalidate>Volver</button><button value="si" class="peligro" id="dsi">Anular</button></div></form></dialog>`);
@@ -313,8 +367,8 @@ function montar() {
 }
 function pestana(t) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-  $('#vender').hidden = t !== 'vender'; $('#hoyv').hidden = t !== 'hoy';
-  if (t === 'hoy') hoy(); else $('#q').focus();
+  $('#vender').hidden = t !== 'vender'; $('#hoyv').hidden = t !== 'hoy'; $('#gastov').hidden = t !== 'gasto';
+  if (t === 'hoy') hoy(); else if (t === 'gasto') gastoVista(); else $('#q').focus();
 }
 
 /* ---------- búsqueda ---------- */
